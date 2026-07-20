@@ -1,0 +1,32 @@
+# System files
+.DS_Store
+*.pyc
+__pycache__/
+
+# Claude settings
+.claude/
+
+# Build artifacts
+*.dmg
+build/
+dist/
+*.spec
+
+# Virtual environments
+.venv/
+venv/
+
+# Logs
+*.log
+
+# Backup files
+*.bak
+
+# Test artifacts
+.pytest_cache/
+
+# Large binary files (use Git LFS or download separately)
+*.gif
+AudioRouterNow/vendor/Sparkle/bin/
+AudioRouterNow/vendor/Sparkle/Sparkle.framework/Versions/B/Sparkle
+AudioRouterNow/vendor/Sparkle/Sparkle.framework/Versions/B/Autoupdate

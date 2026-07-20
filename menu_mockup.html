@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AudioRouterNow 菜单布局设计 v2</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+            background: #1a1a1a; color: #fff; padding: 40px;
+            display: flex; gap: 60px; justify-content: center;
+        }
+        .menu-container {
+            width: 320px; background: #2d2d2d; border-radius: 8px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.5); overflow: hidden;
+        }
+        .menu-header {
+            padding: 12px 16px; background: #3d3d3d;
+            border-bottom: 1px solid #4a4a4a;
+        }
+        .status { font-size: 12px; color: #4CAF50; }
+        .menu-item {
+            padding: 10px 16px; cursor: pointer;
+            transition: background 0.2s; border-bottom: 1px solid #3a3a3a;
+        }
+        .menu-item:hover { background: #3a3a3a; }
+        .menu-item.active { background: #4a4a4a; }
+        .menu-item.disabled { opacity: 0.5; cursor: not-allowed; }
+        .menu-item.header {
+            font-size: 11px; color: #888; text-transform: uppercase;
+            letter-spacing: 0.5px; padding: 8px 16px;
+        }
+        .menu-item.separator { height: 1px; background: #4a4a4a; padding: 0; }
+        .checkbox {
+            display: inline-block; width: 16px; height: 16px;
+            border: 2px solid #666; border-radius: 3px;
+            margin-right: 10px; vertical-align: middle; position: relative;
+        }
+        .checkbox.checked { background: #4CAF50; border-color: #4CAF50; }
+        .checkbox.checked::after {
+            content: '✓'; position: absolute; top: -2px; left: 2px;
+            color: white; font-size: 12px;
+        }
+        .device-name { font-size: 13px; vertical-align: middle; }
+        .device-channels { font-size: 11px; color: #888; margin-left: 5px; }
+        .submenu { padding-left: 32px; background: #353535; }
+        .submenu-item {
+            padding: 8px 16px; font-size: 12px; cursor: pointer;
+            transition: background 0.2s;
+        }
+        .submenu-item:hover { background: #404040; }
+        .submenu-item.selected { color: #4CAF50; }
+        .submenu-item.mapping { color: #ff9800; font-style: italic; }
+        .submenu-header {
+            font-size: 11px; color: #666; padding: 8px 16px 4px;
+            text-transform: uppercase; letter-spacing: 0.5px;
+        }
+        .footer {
+            padding: 12px 16px; background: #3d3d3d;
+            border-top: 1px solid #4a4a4a; text-align: center;
+        }
+        .footer-text { font-size: 11px; color: #666; }
+        .quit-btn {
+            padding: 12px 16px; text-align: center; cursor: pointer;
+            color: #f44336; border-top: 1px solid #4a4a4a;
+        }
+        .quit-btn:hover { background: #3a3a3a; }
+        .description { max-width: 500px; }
+        h1 { font-size: 24px; margin-bottom: 20px; color: #4CAF50; }
+        h2 { font-size: 18px; margin: 30px 0 15px; color: #fff; }
+        p { font-size: 14px; color: #aaa; line-height: 1.6; margin-bottom: 15px; }
+        .annotation {
+            background: #3a3a3a; padding: 15px; border-radius: 8px;
+            margin: 20px 0; border-left: 3px solid #4CAF50;
+        }
+        .annotation h3 { font-size: 14px; color: #4CAF50; margin-bottom: 10px; }
+        .annotation ul { margin-left: 20px; }
+        .annotation li { font-size: 13px; color: #aaa; margin-bottom: 5px; }
+        .highlight { color: #4CAF50; font-weight: bold; }
+        .vs-table { width: 100%; border-collapse: collapse; margin: 20px 0; }
+        .vs-table th, .vs-table td { padding: 10px; border: 1px solid #4a4a4a; text-align: left; }
+        .vs-table th { background: #3d3d3d; color: #4CAF50; }
+        .vs-table td { font-size: 13px; color: #aaa; }
+    </style>
+</head>
+<body>
+    <div class="description">
+        <h1>AudioRouterNow 菜单布局设计 v2</h1>
+        <p>核心改进：将声道映射集成到设备子菜单的"声道"选项中，而不是独立的多声道配置区域。</p>
+
+        <div class="annotation">
+            <h3>设计原则</h3>
+            <ul>
+                <li><span class="highlight">声道映射</span>集成到设备子菜单的"声道"选项中</li>
+                <li>启用多声道后，声道选项自动扩展显示映射配置</li>
+                <li>每个设备独立配置声道映射</li>
+                <li>减少菜单层级，操作更直观</li>
+            </ul>
+        </div>
+
+        <h2>对比 v1 vs v2</h2>
+        <table class="vs-table">
+            <tr>
+                <th>v1（旧设计）</th>
+                <th>v2（新设计）</th>
+            </tr>
+            <tr>
+                <td>独立的"多声道模式"区域</td>
+                <td>集成到设备子菜单中</td>
+            </tr>
+            <tr>
+                <td>声道映射在单独的区域配置</td>
+                <td>声道映射在"声道"选项中配置</td>
+            </tr>
+            <tr>
+                <td>菜单层级多，操作分散</td>
+                <td>菜单层级少，操作集中</td>
+            </tr>
+            <tr>
+                <td>用户需要切换区域配置</td>
+                <td>用户在同一位置完成所有配置</td>
+            </tr>
+        </table>
+
+        <div class="annotation">
+            <h3>交互流程</h3>
+            <ul>
+                <li>1. 启用"启用多声道路由"复选框</li>
+                <li>2. 点击设备展开设置</li>
+                <li>3. 在"声道"选项中配置声道映射</li>
+                <li>4. 每个设备独立配置</li>
+            </ul>
+        </div>
+    </div>
+
+    <div class="menu-container">
+        <!-- 状态行 -->
+        <div class="menu-header">
+            <span class="status">🟢 路由活跃 — 音响 A, 音响 B</span>
+        </div>
+
+        <!-- 系统音频切换 -->
+        <div class="menu-item">系统音频 → 音频路由器</div>
+        <div class="menu-item separator"></div>
+
+        <!-- 多声道开关（移到最前面） -->
+        <div class="menu-item">
+            <span class="checkbox checked"></span>
+            启用多声道路由
+        </div>
+        <div class="menu-item separator"></div>
+
+        <!-- 输出设备列表 -->
+        <div class="menu-item header">输出设备：</div>
+
+        <!-- 设备 1（已选中，展开） -->
+        <div class="menu-item active">
+            <span class="checkbox checked"></span>
+            <span class="device-name">音响 A</span>
+            <span class="device-channels">2ch</span>
+        </div>
+        <div class="submenu">
+            <div class="submenu-header">延迟</div>
+            <div class="submenu-item selected">0ms</div>
+            <div class="submenu-item">50ms</div>
+            <div class="submenu-item">100ms</div>
+
+            <div class="submenu-header">声道</div>
+            <div class="submenu-item selected">立体声</div>
+            <div class="submenu-item">左声道</div>
+            <div class="submenu-item">右声道</div>
+            <div class="submenu-item">单声道</div>
+            <div class="submenu-item mapping">→ 映射到：前左 (声道 1)</div>
+
+            <div class="submenu-header">分频</div>
+            <div class="submenu-item selected">全频</div>
+            <div class="submenu-item">低通</div>
+            <div class="submenu-item">高通</div>
+
+            <div class="submenu-header">测试</div>
+            <div class="submenu-item">测试音调 (440Hz, 2秒)</div>
+        </div>
+
+        <!-- 设备 2（已选中，折叠） -->
+        <div class="menu-item">
+            <span class="checkbox checked"></span>
+            <span class="device-name">音响 B</span>
+            <span class="device-channels">2ch</span>
+        </div>
+
+        <!-- 设备 3（未选中） -->
+        <div class="menu-item">
+            <span class="checkbox"></span>
+            <span class="device-name">音响 C</span>
+            <span class="device-channels">2ch</span>
+        </div>
+
+        <div class="menu-item separator"></div>
+
+        <!-- 采样率 -->
+        <div class="menu-item header">采样率：</div>
+        <div class="menu-item">
+            <span class="checkbox checked"></span>
+            自动
+        </div>
+
+        <div class="menu-item separator"></div>
+
+        <!-- 安全模式 -->
+        <div class="menu-item">
+            <span class="checkbox"></span>
+            安全模式（无自动修复）
+        </div>
+
+        <div class="menu-item separator"></div>
+
+        <!-- 帮助 -->
+        <div class="menu-item header">帮助</div>
+        <div class="menu-item">状态指南</div>
+        <div class="menu-item">后台运行内容…</div>
+        <div class="menu-item">打开文档</div>
+        <div class="menu-item">检查更新…</div>
+        <div class="menu-item">保存诊断报告…</div>
+        <div class="menu-item">卸载 AudioRouterNow…</div>
+
+        <div class="menu-item separator"></div>
+
+        <!-- 支持 -->
+        <div class="footer">
+            <div class="footer-text">支持 AudioRouterNow</div>
+            <div class="footer-text">由 Mauricio 用心打造 — 永久免费</div>
+        </div>
+
+        <!-- 退出 -->
+        <div class="quit-btn">退出</div>
+    </div>
+</body>
+</html>

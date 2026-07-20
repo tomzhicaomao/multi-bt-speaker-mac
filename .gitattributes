@@ -1,0 +1,4 @@
+AudioRouterNow/vendor/Sparkle/Sparkle.framework/Versions/B/Sparkle filter=lfs diff=lfs merge=lfs -text
+AudioRouterNow/vendor/Sparkle/Sparkle.framework/Versions/B/Autoupdate filter=lfs diff=lfs merge=lfs -text
+*.gif filter=lfs diff=lfs merge=lfs -text
+AudioRouterNow/vendor/Sparkle/bin/* filter=lfs diff=lfs merge=lfs -text

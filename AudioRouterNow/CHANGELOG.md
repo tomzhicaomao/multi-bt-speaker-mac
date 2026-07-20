@@ -1,0 +1,108 @@
+# Changelog
+
+All notable changes to AudioRouterNow are documented here.
+
+Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+Full technical details for each release: [RELEASE_NOTES.md](RELEASE_NOTES.md)
+
+---
+
+## [3.4.4] — 2026-06-30
+
+### Fixed
+- Devices with non-ASCII characters in their CoreAudio UID (e.g. CJK characters from serial numbers) are now correctly routed — previously the helper received `\uXXXX` escape sequences instead of actual UTF-8 bytes, causing `find_device_by_uid()` to fail with "not found" despite the device being present and functional
+
+---
+
+## [3.4.3] — 2026-06-30
+
+### Fixed
+- NSPopover is now the default menu for all users, including fresh installs — `use_popover_menu` default changed from `False` to `True`
+- Existing users who had the old NSMenu persisted in their config now automatically receive the NSPopover after updating — one-time migration via `popover_migrated` flag in `AppConfig`; fires once on first launch, immediately persisted to survive force-quit/crash; a manual revert to `use_popover_menu: false` is respected afterwards
+- Uninstaller no longer freezes the app for 30+ seconds — `uninstall_all()` now runs in a background thread with a polling timer; the UI stays responsive throughout
+- Reentrancy guard on the Uninstall menu item prevents double-trigger when the menu stays open (NSPopover)
+- App now reliably quits after a successful uninstall — `rumps.quit_application()` called from the main thread after the background worker completes
+
+---
+
+## [3.4.2] — 2026-06-29
+
+### Added
+- Help → Status Guide — native `NSAlert` colour legend explaining all three menu bar icon states (🟢 routing active, 🟡 warning, 🔴 error) and the scenarios that trigger each
+- Persistent `NSPopover` menu (behind `use_popover_menu` flag) — the menu now stays open after each click so you can select multiple outputs and change settings without reopening it; closes on outside click
+- Brand logo asset set in `assets/logo/` — Inline and Stacked variants, Black and White, each as SVG + PNG
+
+### Fixed
+- Audio now audible on all fan-out outputs after routing switch — HW volume of physical targets was frozen at previous (often near-zero) level; now carried across from the previous system default on every switch
+- No more ~10 s audio drop-out on other outputs when a 3rd device is added — healer grace period (2 s) prevents unnecessary reconnect during coreaudiod transport restart
+- Devices without software volume control (hardware-pot interfaces) correctly skipped during volume propagation
+- Menu bar icon stays green when audio routes fine despite an unavailable configured device — turns orange only when zero outputs are available (status text keeps the `(N unavailable)` counter)
+- Three NSPopover follow-up warnings resolved — status rows clickable inside the popover, status line updates live while the popover is open, and a 0.15 s flicker guard on icon toggle
+- Action items in NSPopover (Quit, Status Guide, docs, etc.) no longer render with spurious checkboxes — only toggle items (output devices, sample rate, safe mode) use checkbox style
+- Channel pairs for multi-channel devices are now always visible in the NSPopover, even when the device is inactive — sub-rows (Ch 1-2, Ch 3-4, …) appear greyed-out so users can discover channel selection before activating the device
+
+### Changed
+- Version number is now single-sourced from `engine/version.py`
+- Config save now merges with existing file instead of overwriting — unknown fields (e.g. feature flags from newer versions) survive round-trips through older installed app versions (`APP_VERSION = "3.4.2"`) — `installer/AudioRouterNow.spec`, `installer/build_local.sh`, and `driver/resources/Info.plist` all derive from it; build fails on divergence (4 previously hardcoded strings eliminated)
+
+---
+
+## [3.4.1] — 2026-06-25
+
+### Fixed
+- Routing status now reflects actual IOProc state, not saved device selection
+- Missing/unplugged devices shown as `⚠ unavailable` instead of silently disappearing
+- All user-facing error messages translated to English
+- Diagnostic report now includes SYSTEM AUDIO STATE and FAN-OUT sections
+
+---
+
+## [3.4.0] — 2026-06-13
+
+### Fixed
+- Audio no longer silent after fresh installation (SHM permissions: `umask(0)` + `0666` world-readable)
+- Audio clock deadlock resolved — `GetZeroTimeStamp` now uses a freely-running `mach_absolute_time()` clock
+- Zombie helper prevention — stale helper processes from previous versions are automatically detected and replaced on launch
+- Version negotiation between app and helper prevents split-brain after updates
+
+### Changed
+- Helper binary search path: HAL path (`/Library/Audio/Plug-Ins/HAL/…`) now has priority over PyInstaller bundle path
+- Helper version field added to all `get_status` responses; helpers below `MIN_HELPER_VERSION` (3.3.0) are auto-replaced
+
+---
+
+## [3.3.1] — 2026-06-11
+
+### Fixed
+- Version string inconsistency: helper, driver, and app now all report `3.3.1`
+
+---
+
+## [3.3.0] — 2026-06-11
+
+### Added
+- Automated health monitoring with self-healing (Healer module)
+- Zombie helper detection
+
+### Fixed
+- Single-instance enforcement
+- Several stability improvements under concurrent audio device changes
+
+---
+
+## [3.2.0] — 2026-06-10
+
+### Added
+- First stable release with full audio routing
+- Menu bar UI with device selection
+- HAL audio driver + C helper + Python engine architecture
+- One-click system audio switch
+
+---
+
+## Earlier versions (v2.x)
+
+v2.9.0, v2.8.x, v2.7.0 — Pre-release development iterations.  
+Not publicly documented; architecture was significantly revised for v3.x.

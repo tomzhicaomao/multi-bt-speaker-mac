@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0"
+     xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"
+     xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel>
+    <title>AudioRouterNow 更新</title>
+    <link>https://mauriciomorkun.github.io/AudioRouterNow/appcast.xml</link>
+    <description>AudioRouterNow 最新更新</description>
+    <language>en</language>
+    <!-- Items werden nach jedem Release via vendor/Sparkle/bin/generate_appcast ergänzt.
+         Beispiel-Release-Workflow (pro Release):
+         1. Version in engine/version.py + installer/AudioRouterNow.spec bumpen
+         2. ./installer/build.sh → ~/Desktop/AudioRouterNow.dmg
+         3. DMG signieren: ./vendor/Sparkle/bin/sign_update ~/Desktop/AudioRouterNow.dmg
+         4. appcast.xml mit generate_appcast aktualisieren
+         5. GitHub Release + DMG hochladen
+         6. docs/appcast.xml committen + pushen (GitHub Pages publiziert automatisch)
+    -->
+    <item>
+      <title>Version 3.4.4</title>
+      <description><![CDATA[
+        <p><strong>修复了内部 ID 包含非 ASCII 字符的设备的音频路由问题。</strong></p>
+        <ul>
+          <li><strong>特殊字符 ID 的设备现在可以正确路由。</strong>部分音频接口报告的内部标识符包含非拉丁字符（例如某些 Pebble V3 设备）。在这些设备上路由可能静默失败。现已修复。</li>
+        </ul>
+        <p>无需操作，正常更新即可。</p>
+      ]]></description>
+      <pubDate>Tue, 30 Jun 2026 19:14:44 +0000</pubDate>
+      <sparkle:version>3.4.4</sparkle:version>
+      <sparkle:shortVersionString>3.4.4</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>11.0</sparkle:minimumSystemVersion>
+      <sparkle:releaseNotesLink>https://github.com/mauriciomorkun/AudioRouterNow/releases/tag/v3.4.4</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/mauriciomorkun/AudioRouterNow/releases/download/v3.4.4/AudioRouterNow.dmg"
+                 sparkle:edSignature="qfivvTCG0I2B0HcPNFulR4BviQuqfmsBEGhyj/6KcRCLDYUqxadv0RH+GthKE1jTZL3nFFnR2xG+eGQ6F7vTAA=="
+                 length="13372432"
+                 type="application/octet-stream"/>
+    </item>
+    <item>
+      <title>Version 3.4.3</title>
+      <description><![CDATA[
+        <p><strong>持久菜单面向所有用户 — 卸载器不再卡死。</strong></p>
+        <ul>
+          <li><strong>持久菜单面向所有用户。</strong>工作时保持打开的菜单现在对所有用户默认启用，包括从旧版本更新的用户。</li>
+          <li><strong>卸载器不再卡死。</strong>卸载过程现在在后台运行 — 不再有 30 多秒的旋转等待。</li>
+          <li><strong>卸载双击保护。</strong>防止因菜单保持打开而意外触发两次卸载。</li>
+        </ul>
+        <p>无需操作，正常更新即可。</p>
+      ]]></description>
+      <pubDate>Tue, 30 Jun 2026 05:18:42 +0000</pubDate>
+      <sparkle:version>3.4.3</sparkle:version>
+      <sparkle:shortVersionString>3.4.3</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>11.0</sparkle:minimumSystemVersion>
+      <sparkle:releaseNotesLink>https://github.com/mauriciomorkun/AudioRouterNow/releases/tag/v3.4.3</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/mauriciomorkun/AudioRouterNow/releases/download/v3.4.3/AudioRouterNow.dmg"
+                 sparkle:edSignature="H9+Gw2bI5xZrkeuw07F1fhytFLH/Xw0vRTmS59G9kELnNMoKjZLzzCrTt8Qk6Tiz1M41NBADKJssoqdk9ojdCw=="
+                 length="13373197"
+                 type="application/octet-stream"/>
+    </item>
+    <item>
+      <title>Version 3.4.2</title>
+      <description><![CDATA[
+        <p><strong>音频可靠性修复，以及更友好、信息更丰富的菜单。</strong></p>
+        <ul>
+          <li><strong>路由后所有输出现在都有声音。</strong>当前音量级别会传递到 AudioRouterNow 路由到的每个设备。</li>
+          <li><strong>添加第三个输出时不再短暂中断。</strong>在多输出设置中添加另一个输出不再导致其他输出中断。</li>
+          <li><strong>设置时菜单保持打开。</strong></li>
+          <li><strong>菜单栏图标不再误报。</strong>音频正常路由时保持绿色。</li>
+          <li><strong>新增：帮助 &#8594; 状态指南。</strong>菜单栏图标状态的内置颜色图例。</li>
+        </ul>
+        <p>无需操作，正常更新即可。</p>
+      ]]></description>
+      <pubDate>Mon, 29 Jun 2026 19:03:07 +0000</pubDate>
+      <sparkle:version>3.4.2</sparkle:version>
+      <sparkle:shortVersionString>3.4.2</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>11.0</sparkle:minimumSystemVersion>
+      <sparkle:releaseNotesLink>https://github.com/mauriciomorkun/AudioRouterNow/releases/tag/v3.4.2</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/mauriciomorkun/AudioRouterNow/releases/download/v3.4.2/AudioRouterNow.dmg"
+                 sparkle:edSignature="Gj7w2Oow9W+suXmAQ/zy6Pq+WMFNkbO5fEZ63l9Rr6ZBHXzzVecEfflEnKCMyb7GdJVYsefbniLZgCEkAKOoCg=="
+                 length="13372649"
+                 type="application/octet-stream"/>
+    </item>
+  </channel>
+</rss>

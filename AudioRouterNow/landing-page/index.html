@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AudioRouterNow — 扬声器、耳机与音频接口，同时输出。</title>
+  <meta name="description" content="将 Mac 的声音同时发送到扬声器、耳机和音频接口。一键搞定，音量可用，重启后配置保留。免费开源的菜单栏应用，支持 Apple Silicon。">
+  <meta property="og:title" content="AudioRouterNow — 扬声器、耳机与音频接口，同时输出。">
+  <meta property="og:description" content="扬声器、耳机与音频接口 — 同时输出。一键搞定，音量可用，配置保留。免费开源。">
+  <meta property="og:image" content="https://audiorouternow.mauriciomorkun.com/screenshot.png">
+  <meta property="og:url" content="https://audiorouternow.mauriciomorkun.com">
+  <meta property="og:type" content="website">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="AudioRouterNow — 扬声器、耳机与音频接口，同时输出。">
+  <meta name="twitter:description" content="扬声器、耳机与音频接口 — 同时输出。一键搞定，音量可用，配置保留。免费开源。">
+  <meta name="twitter:image" content="https://audiorouternow.mauriciomorkun.com/screenshot.png">
+  <link rel="icon" type="image/x-icon" href="/favicon.ico">
+  <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192x192.png">
+  <link rel="icon" type="image/png" sizes="512x512" href="/favicon-512x512.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+  <link rel="canonical" href="https://audiorouternow.mauriciomorkun.com">
+  <link rel="sitemap" type="application/xml" href="/sitemap.xml">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:          #0a0a0a;
+      --surface:     #111111;
+      --border:      #1e1e1e;
+      --text:        #ffffff;
+      --muted:       #888888;
+      --faint:       #444444;
+      --accent:      #40DCA5;
+      --accent-dark: #34c493;
+    }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* ── HERO ── */
+    .hero {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      padding: clamp(4rem, 10vw, 7rem) 1.5rem clamp(3rem, 7vw, 5rem);
+      max-width: 720px;
+      margin: 0 auto;
+    }
+
+    .hero .app-icon {
+      width: clamp(72px, 16vw, 100px);
+      height: clamp(72px, 16vw, 100px);
+      border-radius: clamp(16px, 4vw, 22px);
+      margin-bottom: 1.5rem;
+      box-shadow: 0 0 0 1px rgba(255,255,255,.06), 0 12px 40px rgba(64,220,165,.12);
+    }
+
+    .hero h1 {
+      font-size: clamp(2rem, 6vw, 3rem);
+      font-weight: 700;
+      letter-spacing: -0.035em;
+      line-height: 1.1;
+      margin-bottom: 1rem;
+    }
+
+    .hero .tagline {
+      font-size: clamp(1rem, 3vw, 1.2rem);
+      color: var(--muted);
+      max-width: 480px;
+      margin-bottom: 1.75rem;
+      line-height: 1.55;
+    }
+
+    .hero .tagline strong { color: var(--text); font-weight: 500; }
+
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: .875rem;
+      justify-content: center;
+      align-items: center;
+      margin-bottom: 1.25rem;
+    }
+
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      gap: .5rem;
+      background: var(--accent);
+      color: #000;
+      font-weight: 700;
+      font-size: .975rem;
+      padding: .8rem 1.75rem;
+      border-radius: 10px;
+      text-decoration: none;
+      letter-spacing: -.01em;
+      transition: background .15s, transform .1s;
+      white-space: nowrap;
+    }
+    .btn-primary:hover  { background: var(--accent-dark); transform: translateY(-1px); }
+    .btn-primary:active { transform: translateY(0); }
+
+    .btn-ghost {
+      display: inline-flex;
+      align-items: center;
+      gap: .4rem;
+      color: var(--muted);
+      font-size: .9rem;
+      text-decoration: none;
+      border: 1px solid var(--border);
+      padding: .75rem 1.25rem;
+      border-radius: 10px;
+      transition: color .15s, border-color .15s;
+      white-space: nowrap;
+    }
+    .btn-ghost:hover { color: var(--text); border-color: #333; }
+
+    .meta {
+      font-size: .78rem;
+      color: var(--faint);
+      letter-spacing: .01em;
+    }
+
+    /* ── SCREENSHOT ── */
+    .screenshot-wrap {
+      max-width: 680px;
+      margin: 0 auto clamp(4rem, 9vw, 6rem);
+      padding: 0 1.5rem;
+    }
+    .screenshot-wrap img {
+      width: 100%;
+      height: auto;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      box-shadow: 0 32px 80px rgba(0,0,0,.7);
+      display: block;
+    }
+
+    /* ── DIVIDER ── */
+    .section-divider {
+      max-width: 680px;
+      margin: 0 auto clamp(3rem, 7vw, 5rem);
+      padding: 0 1.5rem;
+      border: none;
+      border-top: 1px solid var(--border);
+    }
+
+    /* ── FEATURES ── */
+    .features {
+      max-width: 680px;
+      margin: 0 auto clamp(4rem, 9vw, 6rem);
+      padding: 0 1.5rem;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
+      gap: 1rem;
+    }
+
+    .feature {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1.5rem;
+      transition: border-color .2s;
+    }
+    .feature:hover { border-color: #2a2a2a; }
+
+    .feature-icon {
+      font-size: 1.4rem;
+      margin-bottom: .75rem;
+      display: block;
+    }
+
+    .feature h3 {
+      font-size: .975rem;
+      font-weight: 600;
+      margin-bottom: .35rem;
+      letter-spacing: -.01em;
+    }
+
+    .feature p {
+      font-size: .85rem;
+      color: var(--muted);
+      line-height: 1.6;
+    }
+
+    /* ── REQUIREMENTS ── */
+    .requirements-wrap {
+      max-width: 680px;
+      margin: 0 auto clamp(4rem, 9vw, 6rem);
+      padding: 0 1.5rem;
+    }
+
+    .requirements {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1.5rem 2rem;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1.25rem 2.5rem;
+    }
+
+    .req-item { font-size: .875rem; }
+
+    .req-label {
+      display: block;
+      font-size: .72rem;
+      color: var(--faint);
+      text-transform: uppercase;
+      letter-spacing: .07em;
+      margin-bottom: .2rem;
+    }
+
+    .req-value { color: var(--text); font-weight: 500; }
+
+    /* ── FOOTER ── */
+    footer {
+      background: #000;
+      border-top: 1px solid var(--border);
+      padding: 2rem 1.5rem 5.5rem;
+      text-align: center;
+    }
+    footer p { font-size: .75rem; color: var(--faint); margin: .3rem 0; }
+    footer strong { color: #555; font-weight: 600; }
+    footer a { color: var(--faint); text-decoration: none; }
+    footer a:hover { color: #666; }
+
+    .footer-links { margin-top: .75rem; }
+    .footer-links a { margin: 0 .5rem; }
+
+    /* ── CRYPTO DONATIONS ── */
+    .crypto-donations {
+      margin-top: 1.5rem;
+      display: inline-flex;
+      flex-direction: column;
+      gap: .45rem;
+      text-align: left;
+    }
+    .crypto-label {
+      font-size: .7rem;
+      color: var(--faint);
+      text-align: center;
+      letter-spacing: .04em;
+      margin-bottom: .15rem;
+    }
+    .crypto-row {
+      display: flex;
+      align-items: center;
+      gap: .5rem;
+      font-size: .72rem;
+      font-family: monospace;
+    }
+    .crypto-coin {
+      color: #555;
+      font-weight: 600;
+      min-width: 2.2rem;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+      font-size: .68rem;
+      letter-spacing: .04em;
+      text-transform: uppercase;
+    }
+    .crypto-addr {
+      color: #444;
+      letter-spacing: .01em;
+    }
+    .crypto-hint {
+      color: #333;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+      font-size: .65rem;
+      font-style: italic;
+    }
+    .copy-btn {
+      background: none;
+      border: 1px solid #222;
+      color: #333;
+      font-size: .6rem;
+      padding: .15rem .4rem;
+      border-radius: 4px;
+      cursor: pointer;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+      letter-spacing: .02em;
+      transition: color .15s, border-color .15s;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .copy-btn:hover { color: #555; border-color: #333; }
+    .copy-btn.copied { color: var(--accent); border-color: var(--accent); }
+
+    /* ── MM LOGO ── */
+    .mm-logo {
+      position: fixed;
+      bottom: 18px;
+      left: 18px;
+      z-index: 999;
+    }
+    .mm-logo img { height: clamp(36px, 9vw, 50px); width: auto; display: block; }
+
+    /* ── RESPONSIVE ── */
+    @media (max-width: 480px) {
+      .btn-primary, .btn-ghost { width: 100%; justify-content: center; }
+      .cta-row { flex-direction: column; width: 100%; max-width: 320px; }
+      .requirements { flex-direction: column; gap: 1rem; }
+      /* Mobile: tagline <br> weglassen — verhindert orphan dash */
+      .hero .tagline br { display: none; }
+      /* Mobile: mehr Platz für fixed MM-Logo + BMC-Button unten */
+      footer { padding-bottom: 6.5rem; }
+      .mm-logo img { height: 36px; width: auto; }
+    }
+
+    /* BMC Widget: Auto-Popup-Bubble unterdrücken — nur Round-Button sichtbar */
+    #bmc-wbtn > div:not(#bmc-wbtn-container) { display: none !important; }
+  </style>
+</head>
+<body>
+
+  <!-- HERO -->
+  <section class="hero">
+    <img class="app-icon" src="icon.png" alt="AudioRouterNow" width="512" height="512">
+    <h1>AudioRouterNow</h1>
+    <p class="tagline">
+      扬声器、耳机、音频接口 —<br>
+      <strong>所有输出同时播放。</strong>一键搞定，配置保留。
+    </p>
+    <div class="cta-row">
+      <a class="btn-primary"
+         href="https://github.com/mauriciomorkun/AudioRouterNow/releases/download/v3.4.4/AudioRouterNow.dmg">
+        ↓&nbsp;&nbsp;Mac 下载
+      </a>
+      <a class="btn-ghost"
+         href="https://github.com/mauriciomorkun/AudioRouterNow"
+         target="_blank" rel="noopener noreferrer">
+        ★&nbsp;&nbsp;GitHub 查看
+      </a>
+    </div>
+    <p class="meta">v3.4.4 &nbsp;·&nbsp; macOS 11+ &nbsp;·&nbsp; Apple Silicon &nbsp;·&nbsp; 永久免费</p>
+    <p class="meta" style="margin-top:.5rem;font-family:monospace;font-size:.72rem;color:#333">
+      brew install --cask mauriciomorkun/tap/audiorouternow
+    </p>
+  </section>
+
+  <!-- SCREENSHOT -->
+  <div class="screenshot-wrap">
+    <picture>
+      <source srcset="screenshot.webp" type="image/webp">
+      <img src="screenshot.png"
+           alt="AudioRouterNow 菜单栏同时显示两个活跃音频路由"
+           width="1200" height="1073" loading="lazy" decoding="async">
+    </picture>
+  </div>
+
+  <!-- DEMO GIF -->
+  <div class="screenshot-wrap" style="margin-top:clamp(1.5rem,4vw,2.5rem)">
+    <p style="font-size:.72rem;color:var(--faint);text-align:center;margin-bottom:.75rem;
+              letter-spacing:.07em;text-transform:uppercase;">实际演示</p>
+    <img src="demo.gif"
+         alt="AudioRouterNow 演示 — 实时激活多个音频输出"
+         width="1483" height="1152" loading="lazy" decoding="async"
+         style="height:auto">
+  </div>
+
+  <hr class="section-divider">
+
+  <!-- FEATURES -->
+  <section class="features">
+    <div class="feature">
+      <span class="feature-icon">🔀</span>
+      <h3>所有输出同时播放</h3>
+      <p>扬声器、耳机、录音室接口 — 全部一起播放。音量键仍然可用，不像 macOS 多输出。</p>
+    </div>
+    <div class="feature">
+      <span class="feature-icon">⚡</span>
+      <h3>一键搞定，自动记住</h3>
+      <p>从菜单栏选择输出。插入设备立即显示。重启后配置依然保留。</p>
+    </div>
+    <div class="feature">
+      <span class="feature-icon">🔒</span>
+      <h3>无内核扩展</h3>
+      <p>基于 Apple AudioServerPlugin API 构建 — 无需 kext，无需审批，无需重启。秒级安装。</p>
+    </div>
+    <div class="feature">
+      <span class="feature-icon">✂️</span>
+      <h3>不是混音器。故意的。</h3>
+      <p>没有混音器。没有路由图。没有逐应用规则。一个音源，所有输出 — 这就是全部功能。</p>
+    </div>
+  </section>
+
+  <!-- SCOPE NOTE -->
+  <p style="max-width:480px;margin:0 auto clamp(4rem,9vw,6rem);padding:0 1.5rem;
+            text-align:center;font-size:.82rem;line-height:1.6;color:var(--muted);">
+    想要混合音源、添加效果或按应用路由？请使用 Loopback 或 Audio Hijack。AudioRouterNow 只做一件事：一个音源，所有选定输出。
+  </p>
+
+  <!-- REQUIREMENTS -->
+  <div class="requirements-wrap">
+    <div class="requirements">
+      <div class="req-item">
+        <span class="req-label">系统</span>
+        <span class="req-value">macOS 11.0 Big Sur 或更高版本</span>
+      </div>
+      <div class="req-item">
+        <span class="req-label">架构</span>
+        <span class="req-value">Apple Silicon (arm64)</span>
+      </div>
+      <div class="req-item">
+        <span class="req-label">版本</span>
+        <span class="req-value">3.4.4</span>
+      </div>
+      <div class="req-item">
+        <span class="req-label">许可证</span>
+        <span class="req-value">GPL-3.0 — 免费开源</span>
+      </div>
+      <div class="req-item">
+        <span class="req-label">SHA-256</span>
+        <span class="req-value" style="font-family:monospace;font-size:.78rem;color:#666">65e1ac5a8d340ae71ba5ab3c1b7eb54f251980c20d48e797ec65a69e8c8231b2</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- FOOTER -->
+  <footer>
+    <p><strong>法律信息</strong></p>
+    <p>Mauricio Morkun &nbsp;·&nbsp; Uespelterwee 9 &nbsp;·&nbsp; L-5740 Filsdorf &nbsp;·&nbsp; Luxembourg</p>
+    <p><a href="mailto:dev@mauriciomorkun.com">dev@mauriciomorkun.com</a></p>
+    <div class="footer-links">
+      <a href="https://github.com/mauriciomorkun/AudioRouterNow">GitHub</a>
+      <a href="https://github.com/mauriciomorkun/AudioRouterNow/blob/main/THIRD_PARTY_NOTICES.md">第三方声明</a>
+      <a href="https://www.buymeacoffee.com/mauriciomorkun">请我喝杯咖啡 ☕</a>
+    </div>
+
+    <div class="crypto-donations">
+      <p class="crypto-label">或捐赠加密货币</p>
+      <div class="crypto-row">
+        <span class="crypto-coin">BTC</span>
+        <span class="crypto-addr">bc1qaa58vwf5d70rve7fp6svlygupkx6tf37g2qujt</span>
+        <button class="copy-btn" onclick="copyAddr(this,'bc1qaa58vwf5d70rve7fp6svlygupkx6tf37g2qujt')">复制</button>
+      </div>
+      <div class="crypto-row">
+        <span class="crypto-coin">ETH</span>
+        <span class="crypto-addr">0x72BEd7d6db5ffEDbd306196f3300FCDaa44a207f</span>
+        <span class="crypto-hint">（推荐 Base / Arbitrum）</span>
+        <button class="copy-btn" onclick="copyAddr(this,'0x72BEd7d6db5ffEDbd306196f3300FCDaa44a207f')">复制</button>
+      </div>
+      <div class="crypto-row">
+        <span class="crypto-coin">SOL</span>
+        <span class="crypto-addr">E93EUW1XoUsqjR3ifvydJv93dkc7SoRt2UBdkGbfMTMN</span>
+        <button class="copy-btn" onclick="copyAddr(this,'E93EUW1XoUsqjR3ifvydJv93dkc7SoRt2UBdkGbfMTMN')">复制</button>
+      </div>
+    </div>
+  </footer>
+
+  <!-- MM Logo -->
+  <a class="mm-logo" href="https://mauriciomorkun.com" target="_blank" rel="noopener" aria-label="Mauricio Morkun">
+    <img src="mm-logo.png" alt="Mauricio Morkun" width="1294" height="357" loading="lazy" decoding="async">
+  </a>
+
+  <!-- Crypto copy-to-clipboard -->
+  <script>
+    function copyAddr(btn, addr) {
+      navigator.clipboard.writeText(addr).then(function() {
+        btn.textContent = '已复制！';
+        btn.classList.add('copied');
+        setTimeout(function() {
+          btn.textContent = '复制';
+          btn.classList.remove('copied');
+        }, 2000);
+      });
+    }
+  </script>
+
+  <!-- BMC Widget -->
+  <script data-name="BMC-Widget" data-cfasync="false"
+    src="https://cdnjs.buymeacoffee.com/1.0.0/widget.prod.min.js"
+    data-id="mauriciomorkun"
+    data-description="支持我！"
+    data-message="你路由咖啡，我路由音乐 ;) ♥"
+    data-color="#40DCA5"
+    data-position="Right"
+    data-x_margin="18"
+    data-y_margin="18"></script>
+
+</body>
+</html>
