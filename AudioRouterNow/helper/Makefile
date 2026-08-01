@@ -41,7 +41,7 @@ LDFLAGS     := $(ARCHS) \
 # Targets
 # =============================================================================
 
-.PHONY: all clean
+.PHONY: all clean test
 
 all: $(OUT)
 	@echo ""
@@ -54,7 +54,7 @@ all: $(OUT)
 	# Symlink im Projektroot fuer bequemen Zugriff
 	@ln -sf $(OUT) ./$(BINARY) 2>/dev/null || true
 
-$(OUT): $(SRC) shared_ring.h | $(BUILD_DIR)
+$(OUT): $(SRC) shared_ring.h dsp.h | $(BUILD_DIR)
 	@echo "==> Kompiliere $(BINARY) (Universal Binary)"
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $(OUT) $(SRC)
 	@echo "==> Ad-hoc Code-Signierung"
@@ -63,6 +63,21 @@ $(OUT): $(SRC) shared_ring.h | $(BUILD_DIR)
 
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
+
+# =============================================================================
+# Unit-Tests (dsp.h + shared_ring.h) — pure C11, no CoreAudio required.
+# =============================================================================
+
+TEST_SRC    := tests/test_dsp.c
+TEST_BIN    := $(BUILD_DIR)/test_dsp
+
+test: $(TEST_BIN)
+	@echo "==> Unit-Tests (dsp.h + shared_ring.h)"
+	./$(TEST_BIN)
+	@echo "==> OK: alle Tests bestanden"
+
+$(TEST_BIN): $(TEST_SRC) dsp.h shared_ring.h | $(BUILD_DIR)
+	$(CC) -O2 -Wall -Wextra -std=c11 -I. -o $@ $(TEST_SRC) -lm
 
 clean:
 	@echo "==> Loesche $(BUILD_DIR) und Symlink"

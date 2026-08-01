@@ -28,7 +28,7 @@ PLIST       := $(RES_DIR)/Info.plist
 
 HELPER_DIR  := ../helper
 HELPER_SRC  := $(HELPER_DIR)/AudioRouterNowHelper.c
-HELPER_HDR  := $(HELPER_DIR)/shared_ring.h
+HELPER_HDR  := $(HELPER_DIR)/shared_ring.h $(HELPER_DIR)/dsp.h
 HELPER_PLIST_SRC := $(HELPER_DIR)/com.audiorouter.now.helper.plist
 
 BUNDLE_DIR  := $(BUILD_DIR)/$(BUNDLE)
