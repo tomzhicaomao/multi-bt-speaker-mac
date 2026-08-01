@@ -33,11 +33,13 @@
 
 /* ── Kapazitaet ─────────────────────────────────────────────────────────── */
 /*
- * 16384 Samples = ~455 5.1-Frames = ~9.5 ms @48 kHz.
- * MUSS Zweierpotenz sein (Masking statt Modulo im Hot-Path).
- * Bei 6 Channels: 16384/6 = 2730.67 Frames (Rest wird nicht genutzt).
+ * 131072 Samples = 2^17. MUSS Zweierpotenz sein (Masking statt Modulo).
+ * Bei 6 Channels: 131072/6 = 21845 Frames ≈ 495 ms @44.1kHz — gross genug,
+ * Bluetooth-A2DP-Jitter/Stalls (100-400 ms) abzupuffern. Die frueheren
+ * 16384 Samples (~57 ms bei 6ch) fuehrten zu ueberlaufbedingten
+ * Lag-Evictions und damit zu hoerbarem Stottern auf BT-Speakern.
  */
-#define ARN_RING_CAPACITY  16384u
+#define ARN_RING_CAPACITY  131072u
 #define ARN_RING_MASK      (ARN_RING_CAPACITY - 1u)
 
 /* ── Header-Layout ──────────────────────────────────────────────────────── */
@@ -136,7 +138,16 @@ arn_ring_write(ARNSharedRing *ring, const float *samples, uint32_t count)
 {
     uint32_t widx  = atomic_load_explicit(&ring->write_idx, memory_order_relaxed);
     uint32_t ridx  = atomic_load_explicit(&ring->read_idx,  memory_order_acquire);
-    uint32_t space = ring->capacity - (widx - ridx);   /* unsigned sub = korrekt */
+    uint32_t dist  = widx - ridx;   /* unsigned wrap = korrekt */
+
+    /* Overflow-Guard: ist der Consumer MEHR als eine Ringlaenge zurueck,
+     * wuerde `capacity - dist` als riesige Zahl unterlaufen und der Producer
+     * ungehindert ueber die unkonsumierten Samples schreiben (Datenmuelle +
+     * Stottern). In dem Fall verwerfen — der Consumer holt per Eviction auf. */
+    if (dist >= ring->capacity) {
+        return 0u;
+    }
+    uint32_t space = ring->capacity - dist;
 
     if (space < count) {
         return 0u;  /* Ring voll — Frame verwerfen */
