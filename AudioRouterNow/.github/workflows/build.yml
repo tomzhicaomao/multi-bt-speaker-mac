@@ -35,6 +35,11 @@ jobs:
           make
           ls -la AudioRouterNowHelper
 
+      - name: Run C unit tests (dsp.h + shared_ring.h)
+        run: |
+          cd helper
+          make test
+
   lint-python:
     name: Lint Python Engine
     runs-on: macos-latest
