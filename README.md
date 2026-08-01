@@ -117,6 +117,30 @@ python3 -m menu_bar_app
 
 ---
 
+## 测试
+
+### C 单元测试（DSP 核心）
+
+覆盖 `helper/dsp.h`（延迟线 / crossfade / 声道路由 / 频段分离 / 5.1 软限幅下混 / 声道提取）与 `helper/shared_ring.h`（SPSC 环形缓冲），纯 C11、无需 CoreAudio：
+
+```bash
+cd helper
+make test
+# 输出: 10811 checks, 0 failures
+```
+
+### Python 引擎测试（配置协议 / 多声道配置 / 校准算法）
+
+```bash
+cd engine
+python3 -m pytest             # 69 tests（需要 pytest / pytest-cov）
+python3 -m pytest --cov=.     # 覆盖率报告
+```
+
+`test_helper_client.py` 用 mock UNIX socket server 验证 Python 与 C Helper 之间的 JSON-Lines 协议（`set_delay` / `set_multichannel` / `test_tone` / auth-token 重试 / UTF-8 UID 等）。
+
+---
+
 ## 使用指南
 
 ### 基本设置
@@ -128,24 +152,27 @@ python3 -m menu_bar_app
 
 ### 延迟校准
 
-不同蓝牙设备的编码延迟不同，需要手动校准:
+不同蓝牙设备的编码延迟不同，需要手动校准。**注意方向：延迟缓冲只能把声音推后、不能提前 —— 所以要给“更快”的设备加延迟，让它们等最慢的设备。**
 
 1. 在菜单栏 App 中，展开设备子菜单
 2. 点击 **Test Tone** — 设备播放 440Hz 测试音 (2秒)
 3. 用手机录音 App 同时录制多个音箱的测试音
-4. 回放录音，观察波形的时间差
-5. 在 **Delay** 子菜单中为每个设备设置对应的延迟值
+4. 回放录音，观察波形的时间差，找到**最慢**的设备（通常是有最大蓝牙编码延迟的那个）
+5. 把最慢设备的 **Delay** 设为 0，给其他每个设备设置它们与最慢设备的差值（如最慢比有线音箱晚 180ms，则有线音箱设 180ms）
 6. 重复测试直到声音同步
 
-**推荐延迟参考值:**
+**参考（蓝牙设备自身编码延迟，用于计算差值）:**
 
-| 设备类型 | 典型延迟 |
+| 设备类型 | 典型编码延迟 |
 |---------|---------|
 | AAC 蓝牙 (AirPods 等) | 80-120ms |
 | SBC 蓝牙 (大多数音箱) | 150-200ms |
 | aptX 蓝牙 | 40-60ms |
 | LDAC 蓝牙 | 30-50ms |
-| 有线音箱 | 0ms |
+| 有线音箱 | ≈0ms |
+
+例如：SBC 蓝牙音箱（~180ms）+ 有线音箱（~0ms）→ 蓝牙设 **0ms**，有线设 **180ms**。
+自动校准（菜单 → 校准）会直接给出正确的推荐值，无需手算。
 
 ### 声道分离
 

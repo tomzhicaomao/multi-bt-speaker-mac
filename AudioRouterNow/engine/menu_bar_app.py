@@ -45,6 +45,27 @@ from typing import Dict, List
 import rumps
 from AppKit import NSEvent, NSSystemDefinedMask
 
+def build_multichannel_apply_plan(mc_config, active_uids: List[str]) -> List[tuple]:
+    """Build (uid, channel) pairs to (re-)apply after a reconfigure.
+
+    The helper resets every output's mc_channel to 0 on (re)start, so the
+    saved multichannel mapping must be re-sent whenever outputs are applied —
+    otherwise the mapping only exists in the menu state and is lost on
+    helper restart/reconfigure ("声道映射不生效").
+    """
+    if not mc_config.enabled:
+        return []
+    plan: List[tuple] = []
+    mapped_uids = set(mc_config.channel_mapping.values())
+    for ch, mapped_uid in mc_config.channel_mapping.items():
+        plan.append((mapped_uid, int(ch)))
+    # unmapped active devices must be explicitly reset to 0 (stale mapping)
+    for uid in active_uids:
+        if uid not in mapped_uids:
+            plan.append((uid, 0))
+    return plan
+
+
 from audio_device_control import (
     set_default_output_device,
     set_default_system_output_device,
@@ -815,11 +836,30 @@ class AudioRouterApp(rumps.App):
         rows.append(Row(kind="separator"))
 
         # 5. Quick actions
+        rows.append(Row("⏱ 重置所有延迟为 0",
+                        kind="action", callback=self._reset_all_delays))
         rows.append(Row("🔊 自动延迟校准…",
                         kind="action", callback=self._run_calibration))
         rows.append(Row("退出", kind="action", callback=self._quit_app))
 
         return rows
+
+    def _reset_all_delays(self, sender):
+        """Reset all device delays to 0ms."""
+        status = self._helper.get_status()
+        if status is None:
+            rumps.alert(title="重置延迟", message="Helper 未运行。")
+            return
+        active = status.get("active", [])
+        if not active:
+            rumps.alert(title="重置延迟", message="没有活跃的输出设备。")
+            return
+        for d in active:
+            uid = d["uid"]
+            self._helper.set_delay(uid, 0)
+            self._device_config.update(uid, delay_ms=0)
+        self._refresh_view()
+        rumps.alert(title="已重置", message=f"已将 {len(active)} 个设备的延迟重置为 0ms。")
 
     def _run_calibration(self, sender):
         """Run automatic delay calibration via microphone (subprocess → system Python)."""
@@ -870,6 +910,10 @@ class AudioRouterApp(rumps.App):
 
         self._calibration_running = True
 
+        # Reset all delays to 0 before calibration (clean baseline)
+        for uid in all_uids:
+            self._helper.set_delay(uid, 0)
+            self._device_config.update(uid, delay_ms=0)
         # Store results for Timer callback (must be mutable container for closure)
         _cal_result = {"data": None, "error": None}
 
@@ -915,7 +959,6 @@ class AudioRouterApp(rumps.App):
 
         rumps.Timer(_poll_calibration, 1.0).start()
 
-        threading.Thread(target=_calibrate, daemon=True).start()
 
     def _show_calibration_results(self, report, engine):
         """Show calibration results and optionally apply."""
@@ -965,14 +1008,14 @@ class AudioRouterApp(rumps.App):
             rumps.alert(title="校准完成", message="未检测到有效的延迟差异。")
             return
 
-        fastest_uid = result.get("fastest_uid", "")
-        fastest_name = fastest_uid
+        slowest_uid = result.get("slowest_uid", result.get("fastest_uid", ""))
+        slowest_name = slowest_uid
         for d in devices:
-            if d.uid == fastest_uid:
-                fastest_name = d.name
+            if d.uid == slowest_uid:
+                slowest_name = d.name
                 break
 
-        lines = [f"最快音箱: {fastest_name}  (基准，延迟 = 0 ms)", ""]
+        lines = [f"最慢音箱: {slowest_name}  (基准，延迟 = 0 ms)", ""]
         for uid, info in results.items():
             name = uid
             for d in devices:
@@ -2089,6 +2132,15 @@ class AudioRouterApp(rumps.App):
                 self._helper.set_channel_route(spec.uid, cfg.channel_route)
             if cfg.crossover != "full":
                 self._helper.set_crossover(spec.uid, cfg.crossover, cfg.crossover_freq_hz)
+
+        # Multi-BT-Speaker: Re-apply the multichannel channel mapping — the
+        # helper zeroes mc_channel on fresh outputs, so without this the
+        # mapping is lost on every reconfigure/helper restart.
+        mc_config = self._device_config.get_multichannel()
+        if mc_config.enabled:
+            for m_uid, m_ch in build_multichannel_apply_plan(
+                    mc_config, [s.uid for s in specs]):
+                self._helper.set_multichannel(m_uid, m_ch)
 
         # W2-2: ADD erkennen — wenn neue Output-Keys hinzukamen, Healer-Karenz
         # starten (coreaudiod-Transport-Restart bei Multi-Output abfangen).

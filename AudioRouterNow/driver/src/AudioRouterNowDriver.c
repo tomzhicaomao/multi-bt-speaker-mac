@@ -93,13 +93,24 @@ enum {
 #define kDriverABIVersion           1u
 
 /* Zeitmodell ------------------------------------------------------------- */
-#define kZeroTimeStampPeriod        (kRingBufferFrames * 64u)  /* Frames    */
+/*
+ * Zero-Time-Stamp-Periode. War frueher kRingBufferFrames*64 = 32768 Frames
+ * (~743ms @44.1kHz) — coreaudiod interpolierte zwischen Zeitstempeln, die nur
+ * alle 743ms aktualisiert wurden, und hielt das Device fuer verspaetet → die
+ * Mix-Auslieferung wurde periodisch korrigiert (Audio kam in ~50ms-Pulsen mit
+ * ~300ms Stille an = hoerbarer, regelmaessiger Stotter). 2048 Frames (~46ms)
+ * ist glatt genug, ohne den HAL mit Zeitstempeln zu ueberfluten.
+ */
+#define kZeroTimeStampPeriod        2048u                       /* Frames */
 
 /* P14: Gemeldete Latenz. Der Helper haelt einen Pre-Roll-Puffer im SHM-Ring
- * vor, bevor er an die physischen Outputs ausgibt. Wir melden ein Viertel der
- * Ring-Kapazitaet als Geraete-Latenz, damit der HAL/Clients den realen
- * Pre-Roll-Versatz beruecksichtigen koennen (statt faelschlich 0). */
-#define kReportedLatencyFrames      (ARN_RING_CAPACITY / 4u)   /* Frames    */
+ * vor, bevor er an die physischen Outputs ausgibt. Wir melden einen Bruchteil
+ * der Ring-Kapazitaet als Geraete-Latenz, damit der HAL/Clients den realen
+ * Pre-Roll-Versatz beruecksichtigen koennen (statt faelschlich 0).
+ * KONSTANT GEHALTEN: ARN_RING_CAPACITY/32 = 4096 Frames ≈ 93ms — der Wert
+ * darf NICHT mit der Ring-Groesse mitwachsen (ein 743ms-Latenz-Report bei
+ * grossem Ring verwirrt coreaudiods Scheduling ebenso). */
+#define kReportedLatencyFrames      (ARN_RING_CAPACITY / 32u)   /* Frames */
 
 static bool ARN_IsValidSampleRate(Float64 sr) {
     for (size_t i = 0; i < kNumSupportedSampleRates; i++) {

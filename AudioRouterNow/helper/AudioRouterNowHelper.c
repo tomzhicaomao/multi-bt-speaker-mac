@@ -27,6 +27,7 @@
  */
 
 #include "shared_ring.h"
+#include "dsp.h"
 
 #include <AudioToolbox/AudioToolbox.h>
 #include <CoreAudio/CoreAudio.h>
@@ -89,27 +90,33 @@ static char g_config_socket_path[512] = {0};
 #define MAX_OUTPUTS            8
 
 /* ── Multi-BT-Speaker: Delay Compensation Constants ──────────────────── */
+/* DSP constants (delay buffer, routing, crossover) live in dsp.h — single
+ * source of truth shared with the unit-test harness. */
 #define MAX_DELAY_MS           500       /* maximum user-configurable delay */
-#define CROSSFADE_MS           10        /* crossfade duration when delay changes */
 #define TEST_TONE_FREQ_HZ      440       /* calibration tone frequency */
 #define TEST_TONE_DURATION_MS  2000      /* calibration tone duration */
 
-/* Channel routing values */
-#define CHANNEL_ROUTE_STEREO   0
-#define CHANNEL_ROUTE_LEFT     1
-#define CHANNEL_ROUTE_RIGHT    2
-#define CHANNEL_ROUTE_MONO     3
+/* Channel routing values (dsp.h) */
+#define CHANNEL_ROUTE_STEREO   ARN_CHANNEL_ROUTE_STEREO
+#define CHANNEL_ROUTE_LEFT     ARN_CHANNEL_ROUTE_LEFT
+#define CHANNEL_ROUTE_RIGHT    ARN_CHANNEL_ROUTE_RIGHT
+#define CHANNEL_ROUTE_MONO     ARN_CHANNEL_ROUTE_MONO
 
-/* Crossover filter values */
-#define CROSSOVER_FULL         0
-#define CROSSOVER_LOWPASS      1
-#define CROSSOVER_HIGHPASS     2
-#define CROSSOVER_DEFAULT_HZ   200
+/* Crossover filter values (dsp.h) */
+#define CROSSOVER_FULL         ARN_CROSSOVER_FULL
+#define CROSSOVER_LOWPASS      ARN_CROSSOVER_LOWPASS
+#define CROSSOVER_HIGHPASS     ARN_CROSSOVER_HIGHPASS
+#define CROSSOVER_DEFAULT_HZ   ARN_CROSSOVER_DEFAULT_HZ
 
-/* ARC-4: Pre-Roll High-Water-Mark. 2048 Frames ≈ 43ms @48kHz.
- * (Vorher ARN_RING_CAPACITY/4 = 4096 Frames ≈ 85ms — der Kommentar "43ms"
- * war korrekt, der Wert falsch.) */
-#define ARN_PREROLL_FRAMES (ARN_RING_CAPACITY / 8u)   /* 2048 frames ≈ 43ms @48kHz */
+/* ARC-4: Pre-Roll High-Water-Mark = 2048 FRAMES (6ch) ≈ 46ms @44.1kHz.
+ * Frames, nicht Samples: der IOProc vergleicht behind_p/ring_ch < hwm. */
+#define ARN_PREROLL_FRAMES (ARN_RING_CAPACITY / 64u)
+
+/* PI-Regler Ziel-Fuellstand: ~57ms @48kHz (6ch). Bewusst KLEIN gehalten —
+ * die Latenz bleibt niedrig, waehrend der grosse Ring (ARN_RING_CAPACITY)
+ * die Pufferung fuer BT-Stalls uebernimmt. (Vorher ARN_RING_CAPACITY/2 —
+ * das war bei 6ch nur ~28ms und trieb BT in den Underrun.) */
+#define ARN_RING_TARGET_SAMPLES 16384u
 
 /* P11: Lock-Datei liegt in ~/.audiorouter/ (statt im world-writable /tmp).
  * Pfad zur Laufzeit aus $HOME gebildet, geoeffnet mit O_NOFOLLOW. */
@@ -375,17 +382,11 @@ typedef struct DeviceOutput {
     _Atomic uint32_t     frac_ridx_reset_widx;  /* Ziel sample-index fuer reset      */
     /* ── Per-Device Delay Compensation (Multi-BT-Speaker) ────────────── */
     _Atomic uint32_t     delay_ms;           /* User-configured delay (0-500ms) */
-    _Atomic uint32_t     comp_samples;       /* delay_ms converted to stereo samples */
-    uint32_t             prev_comp_samples;  /* IOProc-private: previous comp_samples for crossfade */
-    _Atomic uint32_t     delay_gen;          /* generation counter for pending reset */
-    uint32_t             delay_gen_applied;  /* IOProc-private: last applied gen */
-    uint32_t             delay_write_pos;    /* IOProc-private: write position in delay buffer */
-    float                delay_buf[ARN_RING_CAPACITY]; /* embedded circular delay buffer (RT-safe) */
-
-    /* Crossfade state (IOProc-private) */
-    uint32_t             crossfade_remaining; /* crossfade samples remaining */
-    uint32_t             crossfade_total;     /* crossfade total samples */
-    float                old_delay_buf[ARN_RING_CAPACITY]; /* old delay buffer for crossfade */
+    _Atomic uint32_t     comp_samples;       /* delay_ms converted to stereo frames */
+    _Atomic uint32_t     delay_gen;          /* generation counter for pending change */
+    dsp_delay_line_t     dl;                 /* delay line + crossfade state (IOProc-private) */
+    float                delay_buf[ARN_DELAY_BUFFER_SAMPLES];     /* embedded circular delay buffer */
+    float                old_delay_buf[ARN_DELAY_BUFFER_SAMPLES]; /* crossfade snapshot buffer */
 
     /* ── Per-Device Channel Routing ─────────────────────────────────── */
     _Atomic uint32_t     channel_route;      /* 0=stereo, 1=left, 2=right, 3=mono */
@@ -393,8 +394,7 @@ typedef struct DeviceOutput {
     /* ── Per-Device Crossover Filter ────────────────────────────────── */
     _Atomic uint32_t     crossover_type;     /* 0=full, 1=lowpass, 2=highpass */
     _Atomic uint32_t     crossover_freq_hz;  /* crossover frequency (default 200) */
-    float                crossover_prev_l;   /* IOProc-private: IIR filter state L */
-    float                crossover_prev_r;   /* IOProc-private: IIR filter state R */
+    dsp_crossover_t      crossover;          /* IIR filter state (IOProc-private) */
 
     /* ── Test Tone Generator ───────────────────────────────────────── */
     _Atomic uint32_t     test_tone_active;   /* 1=play test tone, 0=off */
@@ -408,6 +408,13 @@ typedef struct DeviceOutput {
     /* Pre-allokierter Temp-Buffer fuer De-Interleaving im IOProc (RT-safe). */
     float                temp_buf[ARN_RING_CAPACITY];
 } DeviceOutput;
+
+/* Regression guard (crash reports 2026-08-01): DeviceOutput embeds the delay
+ * buffers (~640 KB). It must stay comfortably below the 4 MB config-thread
+ * stack and is heap-allocated in output_add() — fail the build if it ever
+ * outgrows the budget instead of SIGBUS-ing on set_outputs. */
+_Static_assert(sizeof(DeviceOutput) < (2u * 1024u * 1024u),
+               "DeviceOutput too large for the config-thread stack budget");
 
 /* ── Globaler Zustand ───────────────────────────────────────────────────── */
 
@@ -902,6 +909,26 @@ static OSStatus device_ioproc(AudioDeviceID           inDevice,
 
     if (!dev || !ring || !outOutputData) return noErr;
 
+    /* Teardown-Race-Guard: outputs_stop_all() stoppt IOProcs erst NACH dem
+     * Slot-Cleanup (Phase C). Falls ein IOProc-Call trotzdem auf einen
+     * noch-nicht-gebundenen/geleerten Slot trifft, Stille ausgeben statt
+     * durch NULL->dl.delay_buf zu crashen (SIGSEGV 2026-08-01). RT-safe. */
+    if (!dev->dl.delay_buf || !dev->dl.old_delay_buf) {
+        for (UInt32 b = 0; b < outOutputData->mNumberBuffers; b++) {
+            memset(outOutputData->mBuffers[b].mData, 0,
+                   outOutputData->mBuffers[b].mDataByteSize);
+        }
+        return noErr;
+    }
+
+    /* Ring-Kanalzahl: src_frac_ridx ist ein FRAME-Index; write_idx und
+     * local_ridx zaehlen SAMPLES (Frames × nch). Frueher wurde ueberall
+     * mit ×2 (Stereo) gerechnet — bei 6ch stimmten die Einheiten nicht,
+     * read_idx fiel zurueck und der Producer lief den Ring ueber
+     * (regelmaessiges Stottern auf BT-Speakern). */
+    uint32_t ring_ch = ring->channels;
+    if (ring_ch < 2u) ring_ch = 2u;
+
     /* P6: Pro-Output IOProc-Call-Zaehler — Basis fuer Hard-Stall-Detection.
      * RT-safe: nur relaxed atomic increment. */
     atomic_fetch_add_explicit(&dev->ioproc_calls, 1u, memory_order_relaxed);
@@ -918,7 +945,7 @@ static OSStatus device_ioproc(AudioDeviceID           inDevice,
         if (req_gen != dev->frac_ridx_applied_gen) {
             uint32_t target_widx = atomic_load_explicit(&dev->frac_ridx_reset_widx,
                                                         memory_order_acquire);
-            dev->src_frac_ridx = (double)target_widx / 2.0;
+            dev->src_frac_ridx = (double)target_widx / (double)ring_ch;
             dev->frac_ridx_applied_gen = req_gen;
         }
     }
@@ -941,9 +968,9 @@ static OSStatus device_ioproc(AudioDeviceID           inDevice,
     if (atomic_load_explicit(&dev->preroll_armed, memory_order_relaxed)) {
         uint32_t hwm    = atomic_load_explicit(&dev->preroll_target_frames, memory_order_relaxed);
         uint32_t widx_p = atomic_load_explicit(&ring->write_idx, memory_order_acquire);
-        uint32_t frac_s = (uint32_t)(dev->src_frac_ridx * 2.0);
+        uint32_t frac_s = (uint32_t)(dev->src_frac_ridx * (double)ring_ch);
         uint32_t behind_p = widx_p - frac_s;
-        if (behind_p / 2u < hwm) {
+        if (behind_p / ring_ch < hwm) {
             /* Noch nicht genug gepuffert — Stille ausgeben, Position NICHT bewegen */
             for (UInt32 b = 0; b < outOutputData->mNumberBuffers; b++) {
                 memset(outOutputData->mBuffers[b].mData, 0,
@@ -1095,7 +1122,6 @@ static OSStatus device_ioproc(AudioDeviceID           inDevice,
         for (uint32_t f = 0; f < nFrames; f++) {
             uint32_t idx0 = (uint32_t)dev->src_frac_ridx;
             float    frac = (float)(dev->src_frac_ridx - (double)idx0);
-            float    inv  = 1.0f - frac;
 
             /* MC-2: Stale-Read-Guard — die JITTER_TOLERANCE erlaubt, dass die
              * letzten 1-2 Frames knapp HINTER write_idx interpolieren wuerden
@@ -1113,37 +1139,10 @@ static OSStatus device_ioproc(AudioDeviceID           inDevice,
                 r = 0.0f;
             } else {
 
-            /* Multi-Channel: extract channels from interleaved data.
-             * mc_ch == 0 means stereo mode (read FL and FR).
-             * mc_ch > 0 means extract that specific channel on both L and R. */
-            if (mc_ch > 0u && mc_ch <= nch) {
-                /* Single channel extraction: put same channel on both L and R */
-                uint32_t ch_idx = mc_ch - 1u;
-                uint32_t si0 = ( idx0      * samples_per_frame + ch_idx) & ARN_RING_MASK;
-                uint32_t si2 = ((idx0 + 1u) * samples_per_frame + ch_idx) & ARN_RING_MASK;
-                l = ring->samples[si0] * inv + ring->samples[si2] * frac;
-                r = l;
-            } else if (nch == 6u) {
-                /* 5.1 downmix to stereo: L = FL + C*0.707 + SL*0.707, R = FR + C*0.707 + SR*0.707 */
-                float fl = ring->samples[(idx0 * 6u    ) & ARN_RING_MASK] * inv + ring->samples[((idx0+1u) * 6u    ) & ARN_RING_MASK] * frac;
-                float fr = ring->samples[(idx0 * 6u + 1u) & ARN_RING_MASK] * inv + ring->samples[((idx0+1u) * 6u + 1u) & ARN_RING_MASK] * frac;
-                float fc = ring->samples[(idx0 * 6u + 2u) & ARN_RING_MASK] * inv + ring->samples[((idx0+1u) * 6u + 2u) & ARN_RING_MASK] * frac;
-                float fls= ring->samples[(idx0 * 6u + 4u) & ARN_RING_MASK] * inv + ring->samples[((idx0+1u) * 6u + 4u) & ARN_RING_MASK] * frac;
-                float frs= ring->samples[(idx0 * 6u + 5u) & ARN_RING_MASK] * inv + ring->samples[((idx0+1u) * 6u + 5u) & ARN_RING_MASK] * frac;
-                l = fl + fc * 0.707f + fls * 0.707f;
-                r = fr + fc * 0.707f + frs * 0.707f;
-                /* Clip to [-1.0, 1.0] */
-                if (l > 1.0f) l = 1.0f; else if (l < -1.0f) l = -1.0f;
-                if (r > 1.0f) r = 1.0f; else if (r < -1.0f) r = -1.0f;
-            } else {
-                /* Fallback: stereo passthrough */
-                uint32_t si0 = ( idx0      * samples_per_frame    ) & ARN_RING_MASK;
-                uint32_t si1 = ( idx0      * samples_per_frame + 1u) & ARN_RING_MASK;
-                uint32_t si2 = ((idx0 + 1u) * samples_per_frame    ) & ARN_RING_MASK;
-                uint32_t si3 = ((idx0 + 1u) * samples_per_frame + 1u) & ARN_RING_MASK;
-                l = ring->samples[si0] * inv + ring->samples[si2] * frac;
-                r = ring->samples[si1] * inv + ring->samples[si3] * frac;
-            }
+            /* Decode one interpolated stereo frame: single-channel extraction
+             * (mc_ch > 0), 5.1 downmix with soft clip, or stereo passthrough.
+             * Pure DSP lives in dsp.h (unit-tested). */
+            dsp_decode_frame(ring->samples, ARN_RING_MASK, idx0, frac, nch, mc_ch, &l, &r);
 
             }  /* MC-2: Ende Stale-Read-Guard (else-Zweig) */
 
@@ -1165,108 +1164,25 @@ static OSStatus device_ioproc(AudioDeviceID           inDevice,
             }
         }
         /* local_ridx (Sample-Index) aus Frame-Index ableiten */
-        atomic_store_explicit(&dev->local_ridx, (uint32_t)(dev->src_frac_ridx * 2.0), memory_order_release);
+        atomic_store_explicit(&dev->local_ridx, (uint32_t)(dev->src_frac_ridx * (double)ring_ch), memory_order_release);
     }
 
     /* ── Delay Compensation Buffer (Multi-BT-Speaker Phase 1) ────────── */
     {
-        uint32_t comp_s = atomic_load_explicit(&dev->comp_samples, memory_order_acquire);
-
-        /* FIX #4+#8: Apply pending delay change via generation counter.
-         * Config thread writes comp_samples, then bumps delay_gen.
-         * IOProc detects gen change and triggers crossfade. */
         uint32_t req_gen = atomic_load_explicit(&dev->delay_gen, memory_order_acquire);
-        if (req_gen != dev->delay_gen_applied) {
-            uint32_t new_comp = comp_s; /* already loaded with acquire */
-            /* FIX #9: Save old read position BEFORE updating comp_samples */
-            uint32_t old_read_pos = (dev->delay_write_pos + ARN_RING_CAPACITY
-                                     - dev->prev_comp_samples * 2) % ARN_RING_CAPACITY;
-            /* Save current delay buffer content for crossfade blend */
-            memcpy(dev->old_delay_buf, dev->delay_buf, ARN_RING_CAPACITY * sizeof(float));
-            /* FIX #6: Compute crossfade duration using actual sample rate from ring */
-            uint32_t sr = 48000;
-            ARNSharedRing *rsr = atomic_load_explicit(&g_ring, memory_order_acquire);
-            if (rsr) sr = atomic_load_explicit(&rsr->sample_rate, memory_order_acquire);
-            dev->crossfade_total = (CROSSFADE_MS * sr) / 1000u;
-            if (dev->crossfade_total < 1u) dev->crossfade_total = 1u;
-            /* FIX #10: No clamping to nSamplesStereo — track absolute sample count */
-            dev->crossfade_remaining = dev->crossfade_total;
-            /* Store old read position for crossfade blending */
-            dev->prev_comp_samples = new_comp;
-            dev->delay_gen_applied = req_gen;
-            /* Suppress unused variable warning — old_read_pos used in crossfade below */
-            (void)old_read_pos;
-        }
-
-        /* Write current frame into delay buffer */
-        for (uint32_t f = 0; f < nFrames; f++) {
-            dev->delay_buf[dev->delay_write_pos]     = dev->temp_buf[f * 2    ];
-            dev->delay_buf[dev->delay_write_pos + 1] = dev->temp_buf[f * 2 + 1];
-            dev->delay_write_pos = (dev->delay_write_pos + 2) % ARN_RING_CAPACITY;
-        }
-
-        /* Read from delay buffer with crossfade */
-        if (comp_s > 0) {
-            uint32_t read_pos = (dev->delay_write_pos + ARN_RING_CAPACITY - comp_s * 2)
-                                % ARN_RING_CAPACITY;
-            for (uint32_t f = 0; f < nFrames; f++) {
-                uint32_t rp = (read_pos + f * 2) % ARN_RING_CAPACITY;
-                float delayed_l = dev->delay_buf[rp    ];
-                float delayed_r = dev->delay_buf[rp + 1];
-
-                if (dev->crossfade_remaining > 0) {
-                    /* Crossfade: linear blend between old and new delay positions.
-                     * FIX #9: old_delay_buf is read at the OLD read position,
-                     * delay_buf at the NEW read position. */
-                    float progress = 1.0f - (float)dev->crossfade_remaining
-                                     / (float)dev->crossfade_total;
-                    float w_new = progress;
-                    float w_old = 1.0f - w_new;
-                    /* FIX #9: Compute OLD read position using prev_comp_samples */
-                    uint32_t old_rp = (dev->delay_write_pos + ARN_RING_CAPACITY
-                                       - dev->prev_comp_samples * 2 + f * 2)
-                                      % ARN_RING_CAPACITY;
-                    delayed_l = dev->old_delay_buf[old_rp    ] * w_old
-                              + delayed_l * w_new;
-                    delayed_r = dev->old_delay_buf[old_rp + 1] * w_old
-                              + delayed_r * w_new;
-                }
-
-                dev->temp_buf[f * 2    ] = delayed_l;
-                dev->temp_buf[f * 2 + 1] = delayed_r;
-            }
-            /* FIX #10: Decrement by actual frames processed (absolute tracking) */
-            if (dev->crossfade_remaining > nFrames) {
-                dev->crossfade_remaining -= nFrames;
-            } else {
-                dev->crossfade_remaining = 0;
-            }
-        }
+        uint32_t comp_s  = atomic_load_explicit(&dev->comp_samples, memory_order_acquire);
+        uint32_t sr      = 48000u;
+        ARNSharedRing *rsr = atomic_load_explicit(&g_ring, memory_order_acquire);
+        if (rsr) sr = atomic_load_explicit(&rsr->sample_rate, memory_order_acquire);
+        /* Click-free delay line with crossfade (exact delay semantics,
+         * capacity clamping, old-path blending — see dsp.h). */
+        dsp_delay_process(&dev->dl, dev->temp_buf, nFrames, comp_s, req_gen, sr);
     }
 
     /* ── Channel Routing (Multi-BT-Speaker Phase 2) ────────────────── */
     {
         uint32_t route = atomic_load_explicit(&dev->channel_route, memory_order_acquire);
-        for (uint32_t f = 0; f < nFrames; f++) {
-            float l = dev->temp_buf[f * 2    ];
-            float r = dev->temp_buf[f * 2 + 1];
-            switch (route) {
-                case CHANNEL_ROUTE_LEFT:   /* Left only: both channels output L */
-                    dev->temp_buf[f * 2    ] = l;
-                    dev->temp_buf[f * 2 + 1] = l;
-                    break;
-                case CHANNEL_ROUTE_RIGHT:  /* Right only: both channels output R */
-                    dev->temp_buf[f * 2    ] = r;
-                    dev->temp_buf[f * 2 + 1] = r;
-                    break;
-                case CHANNEL_ROUTE_MONO:   /* Mono: mix L+R */
-                    dev->temp_buf[f * 2    ] = (l + r) * 0.5f;
-                    dev->temp_buf[f * 2 + 1] = (l + r) * 0.5f;
-                    break;
-                default: /* CHANNEL_ROUTE_STEREO — no change */
-                    break;
-            }
-        }
+        dsp_apply_channel_route(dev->temp_buf, nFrames, route);
     }
 
     /* ── Crossover Filter (Multi-BT-Speaker Phase 3) ───────────────── */
@@ -1275,30 +1191,9 @@ static OSStatus device_ioproc(AudioDeviceID           inDevice,
         if (xover != CROSSOVER_FULL) {
             uint32_t cutoff = atomic_load_explicit(&dev->crossover_freq_hz, memory_order_acquire);
             if (cutoff == 0) cutoff = CROSSOVER_DEFAULT_HZ;
-            /* FIX #5: Use persistent IIR state (crossover_prev_l/r) instead of
-             * re-initializing from first sample each IOProc call. This prevents
-             * audible discontinuities at block boundaries.
-             * Simple first-order IIR Butterworth filter (RT-safe, no vDSP dependency).
-             * alpha = dt / (dt + 1/(2*pi*fc)), where dt = 1/sample_rate.
-             * For 48kHz and cutoff Hz, alpha ≈ cutoff / (cutoff + 15084). */
-            float alpha = (float)cutoff / ((float)cutoff + 15084.0f);
-            float *prev_l = &dev->crossover_prev_l;
-            float *prev_r = &dev->crossover_prev_r;
-            for (uint32_t f = 0; f < nFrames; f++) {
-                float l = dev->temp_buf[f * 2    ];
-                float r = dev->temp_buf[f * 2 + 1];
-                if (xover == CROSSOVER_LOWPASS) {
-                    *prev_l = *prev_l + alpha * (l - *prev_l);
-                    *prev_r = *prev_r + alpha * (r - *prev_r);
-                    dev->temp_buf[f * 2    ] = *prev_l;
-                    dev->temp_buf[f * 2 + 1] = *prev_r;
-                } else { /* CROSSOVER_HIGHPASS */
-                    *prev_l = *prev_l + alpha * (l - *prev_l);
-                    *prev_r = *prev_r + alpha * (r - *prev_r);
-                    dev->temp_buf[f * 2    ] = l - *prev_l;
-                    dev->temp_buf[f * 2 + 1] = r - *prev_r;
-                }
-            }
+            float sr = (float)atomic_load_explicit(&ring->sample_rate, memory_order_acquire);
+            /* Stateful first-order IIR (persistent across blocks, see dsp.h). */
+            dsp_apply_crossover(&dev->crossover, dev->temp_buf, nFrames, xover, cutoff, sr);
         }
     }
 
@@ -1512,26 +1407,32 @@ static int output_add(const char *uid, uint32_t ch_offset)
         return -1;
     }
 
-    /* Stack-Kopie fuer SR-Set + SRC-Init */
-    DeviceOutput tmp;
-    memset(&tmp, 0, sizeof(tmp));
-    tmp.dev_id    = dev_id;
-    tmp.ch_offset = ch_offset;
-    strncpy(tmp.uid, uid, sizeof(tmp.uid) - 1);
+    /* Scratch copy for SR-set + SRC-init. HEAP-allocated: DeviceOutput embeds
+     * the delay buffers (2 × ARN_DELAY_BUFFER_SAMPLES floats) plus temp/test
+     * buffers ≈ 640 KB — a stack copy overflows the 512 KB pthread stack of
+     * the config thread (SIGBUS in ___chkstk_darwin on set_outputs). */
+    DeviceOutput *tmp = calloc(1, sizeof(DeviceOutput));
+    if (!tmp) {
+        fprintf(stderr, "Helper: calloc(DeviceOutput) fehlgeschlagen fuer '%s'\n", uid);
+        return -1;
+    }
+    tmp->dev_id    = dev_id;
+    tmp->ch_offset = ch_offset;
+    strncpy(tmp->uid, uid, sizeof(tmp->uid) - 1);
     char *nm = device_get_name(dev_id);
-    if (nm) { strncpy(tmp.name, nm, sizeof(tmp.name) - 1); free(nm); }
-    atomic_store_explicit(&tmp.local_ridx, start_widx, memory_order_relaxed);
-    atomic_store_explicit(&tmp.underruns,  0u,          memory_order_relaxed);
-    atomic_store_explicit(&tmp.frac_ridx_reset_gen,  0u, memory_order_relaxed);
-    atomic_store_explicit(&tmp.frac_ridx_reset_widx, 0u, memory_order_relaxed);
-    tmp.frac_ridx_applied_gen = 0u;
-    tmp.last_ridx_sample = start_widx;
-    tmp.last_progress_ns = get_time_ns();
-    atomic_store_explicit(&tmp.stalled, 0u, memory_order_relaxed);
-    atomic_store_explicit(&tmp.recovery_count, 0u, memory_order_relaxed);
+    if (nm) { strncpy(tmp->name, nm, sizeof(tmp->name) - 1); free(nm); }
+    atomic_store_explicit(&tmp->local_ridx, start_widx, memory_order_relaxed);
+    atomic_store_explicit(&tmp->underruns,  0u,          memory_order_relaxed);
+    atomic_store_explicit(&tmp->frac_ridx_reset_gen,  0u, memory_order_relaxed);
+    atomic_store_explicit(&tmp->frac_ridx_reset_widx, 0u, memory_order_relaxed);
+    tmp->frac_ridx_applied_gen = 0u;
+    tmp->last_ridx_sample = start_widx;
+    tmp->last_progress_ns = get_time_ns();
+    atomic_store_explicit(&tmp->stalled, 0u, memory_order_relaxed);
+    atomic_store_explicit(&tmp->recovery_count, 0u, memory_order_relaxed);
     /* Tranche B/ARC-4: Pre-Roll — Consumer wartet auf ARN_PREROLL_FRAMES (2048 Frames ≈ 43ms @48kHz) */
-    atomic_store_explicit(&tmp.preroll_target_frames, ARN_PREROLL_FRAMES, memory_order_relaxed);
-    atomic_store_explicit(&tmp.preroll_armed, 1u, memory_order_relaxed);
+    atomic_store_explicit(&tmp->preroll_target_frames, ARN_PREROLL_FRAMES, memory_order_relaxed);
+    atomic_store_explicit(&tmp->preroll_armed, 1u, memory_order_relaxed);
 
     /* Sample-Rate-Abgleich und SRC-Initialisierung (wie in output_add_locked) */
     ARNSharedRing *ring_now = atomic_load_explicit(&g_ring, memory_order_acquire);
@@ -1556,6 +1457,27 @@ static int output_add(const char *uid, uint32_t ch_offset)
         arn_ring_set_sample_rate(ring_now, (uint32_t)device_sr);
         fprintf(stdout, "Helper: Auto-SR — Ring folgt nativer Rate von '%s': %.0f Hz\n",
                 uid, device_sr);
+        /* Der Driver (virtuelles Device) muss dieselbe Rate uebernehmen — sonst
+         * schreibt der Producer weiter mit seiner alten Rate (z.B. 48kHz)
+         * waehrend der Consumer mit der Ring-Rate (z.B. 44.1kHz) konsumiert.
+         * Die Differenz (~8%) uebersteigt die ±500ppm-SRC-Korrektur bei weitem
+         * → der Consumer faellt zurueck, Ring laeuft voll, Producer droppt
+         * → regelmaessiges Stottern. Gleiches Muster wie der set_sample_rate-
+         * Befehl: erst Ring, dann Driver via AudioObjectSetPropertyData. */
+        AudioDeviceID arn_dev = find_audio_router_device();
+        if (arn_dev != kAudioDeviceUnknown) {
+            AudioObjectPropertyAddress sr_prop = {
+                kAudioDevicePropertyNominalSampleRate,
+                kAudioObjectPropertyScopeGlobal,
+                kAudioObjectPropertyElementMain
+            };
+            Float64 sr_f = (Float64)device_sr;
+            if (AudioObjectSetPropertyData(arn_dev, &sr_prop, 0, NULL,
+                                           sizeof(Float64), &sr_f) != noErr) {
+                fprintf(stderr, "Helper: Warnung — Auto-SR: Driver-SR-Update "
+                        "fehlgeschlagen fuer %.0f Hz\n", device_sr);
+            }
+        }
         ring_sr = device_sr;  /* base_ratio wird damit 1.0 */
     } else if ((uint32_t)device_sr != (uint32_t)ring_sr) {
         /* Manueller Modus oder weiterer Output: Device auf Ring-SR ziehen. */
@@ -1568,19 +1490,22 @@ static int output_add(const char *uid, uint32_t ch_offset)
                     uid, device_sr, ring_sr);
         }
     }
-    tmp.base_ratio = ring_sr / device_sr;
-    if (tmp.base_ratio <= 0.0 || tmp.base_ratio > 10.0) {
+    tmp->base_ratio = ring_sr / device_sr;
+    if (tmp->base_ratio <= 0.0 || tmp->base_ratio > 10.0) {
         fprintf(stderr, "Helper: Warnung — unplausibler base_ratio %.6f fuer '%s' — setze 1.0\n",
-                tmp.base_ratio, uid);
-        tmp.base_ratio = 1.0;
+                tmp->base_ratio, uid);
+        tmp->base_ratio = 1.0;
     }
-    tmp.src_frac_ridx   = (double)start_widx / 2.0;
-    tmp.src_ring_target = ARN_RING_CAPACITY / 2;
-    uint32_t init_ratio_q20 = (uint32_t)(tmp.base_ratio * (double)(1u << 20));
-    atomic_store_explicit(&tmp.src_ratio_q20, init_ratio_q20, memory_order_relaxed);
+    {
+        uint32_t init_ch = ring_snap && ring_snap->channels ? ring_snap->channels : 6u;
+        tmp->src_frac_ridx   = (double)start_widx / (double)init_ch;
+    }
+    tmp->src_ring_target = ARN_RING_TARGET_SAMPLES;
+    uint32_t init_ratio_q20 = (uint32_t)(tmp->base_ratio * (double)(1u << 20));
+    atomic_store_explicit(&tmp->src_ratio_q20, init_ratio_q20, memory_order_relaxed);
     /* Tranche C: PI-Regler State initialisieren */
-    tmp.fill_ewma   = (double)ARN_RING_CAPACITY / 4.0;   /* = src_ring_target / 2 = target_frames */
-    tmp.integ_error = 0.0;
+    tmp->fill_ewma   = (double)ARN_RING_TARGET_SAMPLES / 2.0;   /* PI-Startwert = halber Ziel-Fuellstand */
+    tmp->integ_error = 0.0;
 
     /* H1: USB-Settle-Wartezeit OHNE Lock — der teure Teil */
     if (sr_was_changed) {
@@ -1593,6 +1518,7 @@ static int output_add(const char *uid, uint32_t ch_offset)
 
     /* Race-Re-Check: kam in Phase 2 ein Duplikat rein oder ist Kapazitaet voll? */
     if (find_output_slot_locked(uid, ch_offset) >= 0) {
+        free(tmp);
         pthread_mutex_unlock(&g_outputs_lock);
         fprintf(stdout, "Helper: '%s' wurde in Phase 2 bereits hinzugefuegt\n", uid);
         return 0;
@@ -1600,6 +1526,7 @@ static int output_add(const char *uid, uint32_t ch_offset)
     /* Tombstoning: freien Slot suchen (Race-Re-Check nach Phase 2). */
     int slot_idx = find_free_slot_locked();
     if (slot_idx < 0) {
+        free(tmp);
         pthread_mutex_unlock(&g_outputs_lock);
         fprintf(stderr, "Helper: MAX_OUTPUTS voll nach Race in Phase 2\n");
         return -1;
@@ -1608,7 +1535,11 @@ static int output_add(const char *uid, uint32_t ch_offset)
     /* Slot committen — active=false damit Volume-Thread ihn ueberspringt.
      * proc_id wird in Phase 3b (lockfrei) gesetzt. */
     DeviceOutput *slot = &g_outputs[slot_idx];
-    *slot = tmp;
+    *slot = *tmp;
+    free(tmp);
+    /* Bind the delay line to the slot's own buffers (the scratch copy's
+     * pointers would dangle after the commit). */
+    dsp_delay_line_bind(&slot->dl, slot->delay_buf, slot->old_delay_buf);
     slot->active  = false;
     slot->proc_id = NULL;
     /* High-Water-Mark anheben falls noetig (schrumpft nie). */
@@ -1820,6 +1751,12 @@ static void sr_reinit_all_outputs(void) {
             atomic_fetch_add_explicit(&g_outputs[i].frac_ridx_reset_gen, 1u, memory_order_acq_rel);
             g_outputs[i].fill_ewma   = (double)g_outputs[i].src_ring_target / 2.0;
             g_outputs[i].integ_error = 0.0;
+            /* Delay is stored in frames — rescale to the new ring SR so the
+             * configured delay_ms keeps its meaning across SR changes. */
+            uint32_t dms = atomic_load_explicit(&g_outputs[i].delay_ms, memory_order_relaxed);
+            uint32_t resc = dsp_delay_frames_for_ms(dms, new_sr);
+            atomic_store_explicit(&g_outputs[i].comp_samples, resc, memory_order_release);
+            atomic_fetch_add_explicit(&g_outputs[i].delay_gen, 1u, memory_order_acq_rel);
             pthread_mutex_unlock(&g_outputs_lock);
             continue;
         }
@@ -1936,6 +1873,11 @@ static void sr_reinit_all_outputs(void) {
                 atomic_store_explicit(&g_outputs[i].sr_changing, 0u, memory_order_release);
                 g_outputs[i].active      = true;
                 g_n_active_outputs = recount_active_locked();
+                /* Rescale delay frames to the new ring sample rate. */
+                uint32_t dms2 = atomic_load_explicit(&g_outputs[i].delay_ms, memory_order_relaxed);
+                uint32_t resc2 = dsp_delay_frames_for_ms(dms2, new_sr);
+                atomic_store_explicit(&g_outputs[i].comp_samples, resc2, memory_order_release);
+                atomic_fetch_add_explicit(&g_outputs[i].delay_gen, 1u, memory_order_acq_rel);
                 fprintf(stdout, "Helper: Output neu gestartet nach SR-Wechsel: %s [Ch %u-%u]\n",
                         g_outputs[i].name, g_outputs[i].ch_offset + 1,
                         g_outputs[i].ch_offset + 2);
@@ -1970,13 +1912,30 @@ static void outputs_stop_all(void)
 
     pthread_mutex_lock(&g_outputs_lock);
     for (int i = 0; i < g_n_outputs; i++) {
-        /* Tombstones haben proc_id == NULL und sind bereits genullt — der
-         * Check unten ueberspringt sie automatisch. */
+        /* Tombstones haben proc_id == NULL — der Check ueberspringt sie. */
         if (g_outputs[i].proc_id) {
             to_stop[n_stop].dev_id  = g_outputs[i].dev_id;
             to_stop[n_stop].proc_id = g_outputs[i].proc_id;
             n_stop++;
         }
+        /* NUR deaktivieren, NICHT nullen: der RT-IOProc kann in diesem Moment
+         * noch laufen und liest dev->dl.delay_buf (Pointer). Ein memset wuerde
+         * den Pointer nullen → NULL-Deref im IOProc (SIGSEGV, 2026-08-01).
+         * Die Slots werden erst in Phase C nach dem Stop geleert. */
+        g_outputs[i].active  = false;
+        g_outputs[i].proc_id = NULL;
+    }
+    pthread_mutex_unlock(&g_outputs_lock);
+
+    /* Phase B: Mach-IPC OHNE Lock — haengt coreaudiod, blockiert nur diesen Thread. */
+    for (int i = 0; i < n_stop; i++) {
+        AudioDeviceStop(to_stop[i].dev_id, to_stop[i].proc_id);
+        AudioDeviceDestroyIOProcID(to_stop[i].dev_id, to_stop[i].proc_id);
+    }
+
+    /* Phase C: jetzt laufen keine IOProcs mehr — Slots sicher nullen. */
+    pthread_mutex_lock(&g_outputs_lock);
+    for (int i = 0; i < g_n_outputs; i++) {
         memset(&g_outputs[i], 0, sizeof(DeviceOutput));
     }
     /* Einziger Ort an dem die High-Water-Mark zurueckgesetzt wird. */
@@ -1986,12 +1945,6 @@ static void outputs_stop_all(void)
      * in Phase 3, dass ihr committeter Slot soeben weggeraeumt wurde. */
     atomic_fetch_add_explicit(&g_outputs_generation, 1u, memory_order_release);
     pthread_mutex_unlock(&g_outputs_lock);
-
-    /* Phase B: Mach-IPC OHNE Lock — haengt coreaudiod, blockiert nur diesen Thread. */
-    for (int i = 0; i < n_stop; i++) {
-        AudioDeviceStop(to_stop[i].dev_id, to_stop[i].proc_id);
-        AudioDeviceDestroyIOProcID(to_stop[i].dev_id, to_stop[i].proc_id);
-    }
 }
 
 /* ── Hot-Plug Listener ──────────────────────────────────────────────────── */
@@ -2296,7 +2249,8 @@ static void *volume_poll_thread(void *arg)
                  * einen riesigen Wert — der darf keine False-Positive-Eviction
                  * ausloesen (echter Lag ist durch den Producer auf ~CAPACITY begrenzt). */
                 {
-                    uint32_t lag_ridx = (uint32_t)(dev->src_frac_ridx * 2.0); /* ungefaehre Position */
+                    uint32_t lag_ridx = (uint32_t)(dev->src_frac_ridx
+                                        * (double)(ring->channels ? ring->channels : 2u)); /* Position in Samples */
                     uint32_t distance = w_now - lag_ridx; /* wrapped uint32 arithmetic */
                     if (distance > (ARN_RING_CAPACITY * 9u) / 10u &&
                         distance <= ARN_RING_CAPACITY * 2u) {
@@ -2973,14 +2927,19 @@ static int parse_and_execute(int fd, const char *line)
         uint32_t sr = 48000;
         ARNSharedRing *rsr = atomic_load_explicit(&g_ring, memory_order_acquire);
         if (rsr) sr = atomic_load_explicit(&rsr->sample_rate, memory_order_acquire);
-        uint32_t new_comp = (delay_ms * sr) / 1000u;
-        /* FIX #8: Increment gen BEFORE writing values — IOProc sees gen change first,
-         * then loads new values. Prevents abrupt delay change without crossfade. */
-        atomic_fetch_add_explicit(&g_outputs[slot].delay_gen, 1u, memory_order_release);
-        atomic_store_explicit(&g_outputs[slot].delay_ms, delay_ms, memory_order_release);
+        /* Clamp to the delay-buffer capacity (sized for 500ms @48kHz). At higher
+         * ring sample rates the delay is capped — never silently aliased. */
+        uint32_t new_comp = dsp_delay_frames_for_ms(delay_ms, sr);
+        uint32_t applied_ms = (uint32_t)(((uint64_t)new_comp * 1000u) / (sr ? sr : 48000u));
+        /* FIX #8: Store comp_samples FIRST (release), then bump delay_gen.
+         * The IOProc loads gen with acquire — seeing the new gen guarantees
+         * seeing the new comp value. (The old order stored gen first, which
+         * allowed the change to land without a crossfade.) */
         atomic_store_explicit(&g_outputs[slot].comp_samples, new_comp, memory_order_release);
+        atomic_store_explicit(&g_outputs[slot].delay_ms, applied_ms, memory_order_release);
+        atomic_fetch_add_explicit(&g_outputs[slot].delay_gen, 1u, memory_order_acq_rel);
         pthread_mutex_unlock(&g_outputs_lock);
-        snprintf(resp, sizeof(resp), "{\"ok\":true,\"delay_ms\":%u}", delay_ms);
+        snprintf(resp, sizeof(resp), "{\"ok\":true,\"delay_ms\":%u}", applied_ms);
         send_line(fd, resp);
         return 0;
     }
@@ -3200,7 +3159,7 @@ static int parse_and_execute(int fd, const char *line)
         uint32_t wpos = 0;
         for (uint32_t i = 0; i < total_samples; i += 2) {
             float t = (float)(i / 2) / (float)sr;
-            float val = 0.3f * sinf(2.0f * 3.14159265f * (float)freq * t);
+            float val = 0.5f * sinf(2.0f * 3.14159265f * (float)freq * t);
             g_outputs[slot].test_tone_buf[wpos]     = val;
             g_outputs[slot].test_tone_buf[wpos + 1] = val;
             wpos = (wpos + 2) % ARN_RING_CAPACITY;
@@ -3261,6 +3220,17 @@ static int parse_and_execute(int fd, const char *line)
             pthread_mutex_unlock(&g_outputs_lock);
             send_line(fd, "{\"ok\":false,\"error\":\"device_not_found\"}");
             return 0;
+        }
+        /* The ring carries 5.1 (6 channels); 7.1 channel numbers (7/8) cannot
+         * be extracted — disable the mapping instead of silently falling back
+         * to stereo (which users perceived as "no channel separation"). */
+        ARNSharedRing *mcsr = atomic_load_explicit(&g_ring, memory_order_acquire);
+        uint32_t ring_nch = mcsr ? mcsr->channels : 6u;
+        if (ring_nch == 0u) ring_nch = 6u;
+        if (mc_ch > ring_nch) {
+            fprintf(stderr, "Helper: set_multichannel: Kanal %u nicht verfuegbar "
+                    "(Ring hat %u Kanaele) — Mapping deaktiviert\n", mc_ch, ring_nch);
+            mc_ch = MC_CHANNEL_NONE;
         }
         atomic_store_explicit(&g_outputs[slot].mc_channel, mc_ch, memory_order_release);
         pthread_mutex_unlock(&g_outputs_lock);
@@ -3470,7 +3440,15 @@ int main(int argc, char *argv[])
     g_config_listen_fd = config_socket_create();
     if (g_config_listen_fd >= 0) {
         atomic_store_explicit(&g_config_running, 1, memory_order_release);
-        if (pthread_create(&g_config_thread, NULL, config_thread_main, NULL) != 0) {
+        /* Stack: 4MB statt macOS-pthread-Default (512KB) — Kommando-Handler
+         * (parse_and_execute) allozieren grosse Puffer; ein zu kleiner Stack
+         * fuehrt bei set_outputs zu SIGBUS (Stack-Overflow). */
+        pthread_attr_t cfg_attr;
+        pthread_attr_init(&cfg_attr);
+        pthread_attr_setstacksize(&cfg_attr, 4u * 1024u * 1024u);
+        int cfg_tc = pthread_create(&g_config_thread, &cfg_attr, config_thread_main, NULL);
+        pthread_attr_destroy(&cfg_attr);
+        if (cfg_tc != 0) {
             fprintf(stderr, "Helper: Config-Thread konnte nicht gestartet werden\n");
             atomic_store_explicit(&g_config_running, 0, memory_order_release);
             close(g_config_listen_fd);
