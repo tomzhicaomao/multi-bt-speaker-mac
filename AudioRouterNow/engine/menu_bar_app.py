@@ -45,6 +45,27 @@ from typing import Dict, List
 import rumps
 from AppKit import NSEvent, NSSystemDefinedMask
 
+def build_multichannel_apply_plan(mc_config, active_uids: List[str]) -> List[tuple]:
+    """Build (uid, channel) pairs to (re-)apply after a reconfigure.
+
+    The helper resets every output's mc_channel to 0 on (re)start, so the
+    saved multichannel mapping must be re-sent whenever outputs are applied —
+    otherwise the mapping only exists in the menu state and is lost on
+    helper restart/reconfigure ("声道映射不生效").
+    """
+    if not mc_config.enabled:
+        return []
+    plan: List[tuple] = []
+    mapped_uids = set(mc_config.channel_mapping.values())
+    for ch, mapped_uid in mc_config.channel_mapping.items():
+        plan.append((mapped_uid, int(ch)))
+    # unmapped active devices must be explicitly reset to 0 (stale mapping)
+    for uid in active_uids:
+        if uid not in mapped_uids:
+            plan.append((uid, 0))
+    return plan
+
+
 from audio_device_control import (
     set_default_output_device,
     set_default_system_output_device,
@@ -987,14 +1008,14 @@ class AudioRouterApp(rumps.App):
             rumps.alert(title="校准完成", message="未检测到有效的延迟差异。")
             return
 
-        fastest_uid = result.get("fastest_uid", "")
-        fastest_name = fastest_uid
+        slowest_uid = result.get("slowest_uid", result.get("fastest_uid", ""))
+        slowest_name = slowest_uid
         for d in devices:
-            if d.uid == fastest_uid:
-                fastest_name = d.name
+            if d.uid == slowest_uid:
+                slowest_name = d.name
                 break
 
-        lines = [f"最快音箱: {fastest_name}  (基准，延迟 = 0 ms)", ""]
+        lines = [f"最慢音箱: {slowest_name}  (基准，延迟 = 0 ms)", ""]
         for uid, info in results.items():
             name = uid
             for d in devices:
@@ -2111,6 +2132,15 @@ class AudioRouterApp(rumps.App):
                 self._helper.set_channel_route(spec.uid, cfg.channel_route)
             if cfg.crossover != "full":
                 self._helper.set_crossover(spec.uid, cfg.crossover, cfg.crossover_freq_hz)
+
+        # Multi-BT-Speaker: Re-apply the multichannel channel mapping — the
+        # helper zeroes mc_channel on fresh outputs, so without this the
+        # mapping is lost on every reconfigure/helper restart.
+        mc_config = self._device_config.get_multichannel()
+        if mc_config.enabled:
+            for m_uid, m_ch in build_multichannel_apply_plan(
+                    mc_config, [s.uid for s in specs]):
+                self._helper.set_multichannel(m_uid, m_ch)
 
         # W2-2: ADD erkennen — wenn neue Output-Keys hinzukamen, Healer-Karenz
         # starten (coreaudiod-Transport-Restart bei Multi-Output abfangen).

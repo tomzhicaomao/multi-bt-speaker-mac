@@ -41,7 +41,7 @@ def bandpass_filter(samples, sr, low_hz=400, high_hz=9000):
         out[i]=out[i-1]+a*(out[i]-out[i-1])
     return out
 
-def gcc_phat(sig, ref, sr, max_delay_s=0.5):
+def gcc_phat(sig, ref, sr, max_delay_s=1.0):
     import numpy as np
     sa=np.array(sig,dtype=np.float64); ra=np.array(ref,dtype=np.float64)
     n=len(sa)+len(ra)
@@ -52,11 +52,22 @@ def gcc_phat(sig, ref, sr, max_delay_s=0.5):
     mi=int(np.argmax(np.abs(ccs)))
     return float((mi-ms)/sr)
 
+def compute_recommendations(medians_ms, max_delay_ms=500):
+    """Equalize arrivals: the SLOWEST speaker keeps delay 0; every faster one
+    is delayed by its head start over the slowest. (Delaying the slow device
+    further would make the mismatch worse — the delay line can only delay.)"""
+    if not medians_ms:
+        return {}
+    slowest_ms = max(medians_ms.values())
+    return {uid: int(max(0, min(max_delay_ms, round(slowest_ms - med))))
+            for uid, med in medians_ms.items()}
+
+
 def measure_arrival(sock_path, token, uid, sample_rate,
-                    tone_freq=1000, tone_dur_ms=2000):
+                    tone_freq=1000, tone_dur_ms=3000):
     import sounddevice as sd
 
-    silence_before_s=0.3; silence_after_s=0.5
+    silence_before_s=0.5; silence_after_s=0.5
     tone_dur_s=tone_dur_ms/1000.0
     total_dur=silence_before_s+tone_dur_s+silence_after_s
     total_samples=int(total_dur*sample_rate)
@@ -101,7 +112,7 @@ def measure_arrival(sock_path, token, uid, sample_rate,
     rf=bandpass_filter(ref_signal,sample_rate)
     rfilt=bandpass_filter(rec,sample_rate)
 
-    delay=gcc_phat(rfilt,rf,sample_rate,max_delay_s=0.5)
+    delay=gcc_phat(rfilt,rf,sample_rate,max_delay_s=1.0)
     if delay<-0.01 or delay>0.5:
         return None
     return delay
@@ -128,7 +139,7 @@ def run_calibration(sock_path,token,uids,
                 print(f"  {m+1}/{num_measurements}: {a*1000:.1f}ms",file=sys.stderr,flush=True)
             else:
                 print(f"  {m+1}/{num_measurements}: no signal",file=sys.stderr,flush=True)
-            time.sleep(0.5)
+            time.sleep(1.5)
         all_arrivals[uid]=arrivals
 
     detected={uid:arr for uid,arr in all_arrivals.items() if arr}
@@ -139,9 +150,11 @@ def run_calibration(sock_path,token,uids,
     for uid,arr in detected.items():
         medians[uid]=statistics.median(arr)
 
-    fastest_uid=min(medians,key=medians.get)
-    fastest_time=medians[fastest_uid]
-    print(f"\nFastest: {fastest_uid} at {fastest_time*1000:.1f}ms",file=sys.stderr,flush=True)
+    slowest_uid=max(medians,key=medians.get)
+    slowest_time=medians[slowest_uid]
+    print(f"\nSlowest: {slowest_uid} at {slowest_time*1000:.1f}ms",file=sys.stderr,flush=True)
+
+    recs=compute_recommendations({uid:med*1000 for uid,med in medians.items()})
 
     results={}
     for uid,arr in all_arrivals.items():
@@ -150,16 +163,16 @@ def run_calibration(sock_path,token,uids,
                           "recommended_delay_ms":0,"confidence":0,"measurements_ms":[]}
             continue
         med=medians[uid]
-        relative_ms=(med-fastest_time)*1000
-        recommended=max(0,min(500,round(relative_ms)))
+        relative_ms=(med-slowest_time)*1000
+        recommended=recs[uid]
         spread=(max(arr)-min(arr))*1000 if len(arr)>=2 else 0
         confidence=max(0,1.0-spread/10.0)
         results[uid]={"measured_delay_ms":med*1000,"relative_delay_ms":relative_ms,
                       "recommended_delay_ms":recommended,"confidence":confidence,
                       "measurements_ms":[x*1000 for x in arr]}
 
-    return {"success":True,"fastest_uid":fastest_uid,
-            "fastest_delay_ms":fastest_time*1000,"results":results}
+    return {"success":True,"slowest_uid":slowest_uid,
+            "slowest_delay_ms":slowest_time*1000,"results":results}
 
 if __name__=="__main__":
     p=argparse.ArgumentParser()

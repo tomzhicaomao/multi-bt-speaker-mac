@@ -72,6 +72,29 @@ class CalibrationReport:
     error: Optional[str] = None
 
 
+def compute_recommended_delays(medians_ms: Dict[str, float],
+                               max_delay_ms: int = 500) -> Dict[str, int]:
+    """Equalize arrival times across speakers.
+
+    The helper's delay line can only DELAY a signal, never advance it.
+    Therefore the slowest speaker must play with delay 0 and every faster
+    speaker is delayed by its head start over the slowest one:
+
+        recommended(d) = clamp(slowest_median - median(d), 0, max_delay_ms)
+
+    (The old code recommended `median(d) - fastest_median` and applied it to
+    the slow device — adding MORE delay to the already-late speaker, which
+    made the mismatch strictly worse.)
+    """
+    if not medians_ms:
+        return {}
+    slowest_ms = max(medians_ms.values())
+    return {
+        uid: int(max(0, min(max_delay_ms, round(slowest_ms - med_ms))))
+        for uid, med_ms in medians_ms.items()
+    }
+
+
 # ---------------------------------------------------------------------------
 # Signal generation (pure Python, no numpy needed)
 # ---------------------------------------------------------------------------
@@ -286,7 +309,15 @@ class CalibrationEngine:
 
             ref_median = statistics.median(ref_arrivals)
 
-            # Step 2: Measure each target speaker
+            # Step 2: Measure every speaker (reference + targets). All of them
+            # need a recommendation — the slowest one gets 0 and the faster
+            # ones get delayed, otherwise a stale delay on any device would
+            # break the sync.
+            medians: Dict[str, float] = {reference_uid: ref_median}
+            arrivals: Dict[str, List[float]] = {reference_uid: ref_arrivals}
+            names: Dict[str, str] = {reference_uid: ref_name}
+            zero_uids: List[str] = []
+
             for target_uid in target_uids:
                 target_name = self._get_device_name(target_uid, devices)
                 target_arrivals = []
@@ -302,6 +333,7 @@ class CalibrationEngine:
                     time.sleep(0.5)
 
                 if not target_arrivals:
+                    zero_uids.append(target_uid)
                     report.results[target_uid] = CalibrationResult(
                         uid=target_uid, name=target_name,
                         measured_delay_ms=0, relative_delay_ms=0,
@@ -309,23 +341,30 @@ class CalibrationEngine:
                     )
                     continue
 
-                target_median = statistics.median(target_arrivals)
-                relative_ms = (target_median - ref_median) * 1000
-                # Clamp to valid range
-                recommended = max(0, min(500, round(relative_ms)))
+                medians[target_uid] = statistics.median(target_arrivals)
+                arrivals[target_uid] = target_arrivals
+                names[target_uid] = target_name
 
+            # Step 3: recommendations — delay every faster speaker so all
+            # arrive at the same time as the slowest one.
+            recs = compute_recommended_delays(
+                {uid: med * 1000 for uid, med in medians.items()}
+            )
+
+            for uid, med in medians.items():
+                target_arrivals = arrivals[uid]
+                relative_ms = (med - ref_median) * 1000
                 # Confidence: lower spread = higher confidence
                 if len(target_arrivals) >= 2:
                     spread = max(target_arrivals) - min(target_arrivals)
                     confidence = max(0, 1.0 - spread / 0.01)  # 10ms spread = 0 confidence
                 else:
                     confidence = 0.5
-
-                report.results[target_uid] = CalibrationResult(
-                    uid=target_uid, name=target_name,
-                    measured_delay_ms=target_median * 1000,
+                report.results[uid] = CalibrationResult(
+                    uid=uid, name=names[uid],
+                    measured_delay_ms=med * 1000,
                     relative_delay_ms=relative_ms,
-                    recommended_delay_ms=recommended,
+                    recommended_delay_ms=recs[uid],
                     confidence=confidence,
                     measurements_ms=[a * 1000 for a in target_arrivals],
                 )
