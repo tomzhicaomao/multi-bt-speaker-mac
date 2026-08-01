@@ -815,11 +815,30 @@ class AudioRouterApp(rumps.App):
         rows.append(Row(kind="separator"))
 
         # 5. Quick actions
+        rows.append(Row("⏱ 重置所有延迟为 0",
+                        kind="action", callback=self._reset_all_delays))
         rows.append(Row("🔊 自动延迟校准…",
                         kind="action", callback=self._run_calibration))
         rows.append(Row("退出", kind="action", callback=self._quit_app))
 
         return rows
+
+    def _reset_all_delays(self, sender):
+        """Reset all device delays to 0ms."""
+        status = self._helper.get_status()
+        if status is None:
+            rumps.alert(title="重置延迟", message="Helper 未运行。")
+            return
+        active = status.get("active", [])
+        if not active:
+            rumps.alert(title="重置延迟", message="没有活跃的输出设备。")
+            return
+        for d in active:
+            uid = d["uid"]
+            self._helper.set_delay(uid, 0)
+            self._device_config.update(uid, delay_ms=0)
+        self._refresh_view()
+        rumps.alert(title="已重置", message=f"已将 {len(active)} 个设备的延迟重置为 0ms。")
 
     def _run_calibration(self, sender):
         """Run automatic delay calibration via microphone (subprocess → system Python)."""
@@ -870,6 +889,10 @@ class AudioRouterApp(rumps.App):
 
         self._calibration_running = True
 
+        # Reset all delays to 0 before calibration (clean baseline)
+        for uid in all_uids:
+            self._helper.set_delay(uid, 0)
+            self._device_config.update(uid, delay_ms=0)
         # Store results for Timer callback (must be mutable container for closure)
         _cal_result = {"data": None, "error": None}
 
@@ -915,7 +938,6 @@ class AudioRouterApp(rumps.App):
 
         rumps.Timer(_poll_calibration, 1.0).start()
 
-        threading.Thread(target=_calibrate, daemon=True).start()
 
     def _show_calibration_results(self, report, engine):
         """Show calibration results and optionally apply."""

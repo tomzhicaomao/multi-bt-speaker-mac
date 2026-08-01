@@ -1280,8 +1280,9 @@ static OSStatus device_ioproc(AudioDeviceID           inDevice,
              * audible discontinuities at block boundaries.
              * Simple first-order IIR Butterworth filter (RT-safe, no vDSP dependency).
              * alpha = dt / (dt + 1/(2*pi*fc)), where dt = 1/sample_rate.
-             * For 48kHz and cutoff Hz, alpha ≈ cutoff / (cutoff + 15084). */
-            float alpha = (float)cutoff / ((float)cutoff + 15084.0f);
+             * Runtime: uses actual sample rate from shared ring. */
+            float sr = (float)atomic_load_explicit(&ring->sample_rate, memory_order_acquire);
+            float alpha = (float)cutoff / ((float)cutoff + sr / (2.0f * 3.14159265f));
             float *prev_l = &dev->crossover_prev_l;
             float *prev_r = &dev->crossover_prev_r;
             for (uint32_t f = 0; f < nFrames; f++) {
